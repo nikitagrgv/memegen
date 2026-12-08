@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memebot collector</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232a6ad3'/%3E%3Cpath d='M8 21h4V11H8zm6 0h4V7h-4zm6 0h4v-7h-4z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <!-- fixed to the window's top-left corner, so it never moves when the menu hides/shows -->
+  <button id="menu-toggle" type="button" class="ghost" aria-expanded="true" title="Hide the menu to see more posts">▴ Menu</button>
+
+  <div class="row">
+    <label class="field ds-field">
+      <span>Dataset</span>
+      <select id="ds-select"></select>
+    </label>
+    <button id="ds-del" type="button" class="danger" title="Delete this dataset's folder in data/" disabled>Delete</button>
+    <div id="status" class="status" hidden>
+      <div class="bar" id="bar"><div id="bar-fill"></div></div>
+      <span id="status-text"></span>
+    </div>
+  </div>
+
+  <form id="fetch-form" class="row">
+    <label class="field grow">
+      <span>Group link</span>
+      <input id="group" placeholder="https://vk.com/yaznayumir" autocomplete="off" spellcheck="false" required>
+    </label>
+    <label class="field">
+      <span>API token</span>
+      <input id="token" type="password" autocomplete="off" spellcheck="false">
+    </label>
+    <label id="name-field" class="field name-field">
+      <span>Save as <span id="name-hint"></span></span>
+      <input id="ds-name" placeholder="dataset name" autocomplete="off" spellcheck="false" required maxlength="64">
+    </label>
+    <button id="run" type="submit" title="Fetch the whole wall from VK and save it as a dataset">Fetch</button>
+  </form>
+
+  <div class="row controls">
+    <div id="sort-controls" class="sort-controls" hidden>
+      <label>Sort by <select id="sort"></select></label>
+      <button id="dir" type="button" title="Toggle order"></button>
+      <span id="outstanding-opts" hidden>
+        <label title="Metric compared with the neighbour posts">by <select id="o-metric"></select></label>
+        <label title="Neighbour posts taken on each side (by time)">± <input id="o-n" type="number" min="1" max="1000" value="10"> posts</label>
+        <span id="o-info" class="info" tabindex="0" aria-label="How outstanding is calculated">ⓘ</span>
+      </span>
+    </div>
+  </div>
+
+  <div id="filter-row" class="row controls filter-row" hidden>
+    <div id="threshold" class="threshold off">
+      <label class="check"><input type="checkbox" id="th-on"> Threshold</label>
+      <select id="th-metric" aria-label="Threshold metric"></select>
+      <span>≥</span>
+      <input id="th-value" type="number" step="any" placeholder="min" aria-label="Threshold value">
+      <span id="th-unit" class="unit"></span>
+    </div>
+    <span id="count" class="muted"></span>
+  </div>
+
+  <div class="mini">
+    <span id="mini-summary" class="summary"></span>
+  </div>
+</header>
+
+<main>
+  <section id="group-info" class="group" hidden></section>
+  <p id="empty" class="hint"></p>
+  <section id="posts"></section>
+  <div id="sentinel"></div>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>
