@@ -19,6 +19,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import annotations
 import datasets
 
 BASE_STATIC = Path(__file__).parent / "static"
@@ -152,6 +153,13 @@ class AppHandler(BaseHTTPRequestHandler):
     def log_request(self, code="-", size="-"):
         if str(code)[:1] in "45":  # only failures: pages load many images
             super().log_request(code, size)
+
+
+def image_src(name: str, entry: dict, post: dict | None = None) -> str | None:
+    """Address of an annotated post's image for a page: its local copy if it's kept, else its VK address."""
+    if annotations.local_image(name, entry):
+        return f"/files/{urllib.parse.quote(name)}/{urllib.parse.quote(entry['image'])}"
+    return annotations.image_url(entry, post)
 
 
 class Server(ThreadingHTTPServer):

@@ -31,7 +31,8 @@ The order: collect → annotate → combine.
 ```
 data/<dataset>/meta.json, posts.json   collector       (datasets.py)
 data/<dataset>/annotations.json        annotator       (annotations.py)
-data/<dataset>/images/                 annotator
+data/<dataset>/images/                 annotator: images of usable posts, if "keep images on disk" is on
+                                       (else the pages and the combinator take them from VK)
 data/settings.json                     validation settings changed in the annotator (settings.py)
 output/                                memes from the combinator, each with a .json recipe
 ```

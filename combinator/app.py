@@ -5,21 +5,28 @@ Run from the project root:
     python -m combinator                    → serves http://127.0.0.1:8767 and opens it in the browser
     python -m combinator --port 9000 --no-browser
 
-Only posts the annotator processed and that pass validation (settings.py) are used. Memes are saved
+Only posts the annotator processed and that pass validation (settings.py) are used. Their images are
+taken from the dataset folder when the annotator kept them, else downloaded from VK. Memes are saved
 to output/<time>-<base post>.jpg, with a .json recipe next to each (which posts and blocks went in).
 """
 import json
 import re
+import threading
 import time
 import urllib.parse
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+import cv2
+import numpy as np
 
 import annotations
 import compose
 import datasets
 import imgutil
 import settings
-from webui.server import AppHandler, serve
+from webui.server import AppHandler, image_src, serve
 
 OUTPUT = Path(__file__).resolve().parent.parent / "output"
 
@@ -64,7 +71,8 @@ class Handler(AppHandler):
                     continue
                 usable += 1
                 posts.append({"ds": ds.name, "key": annotations.key(p), "owner_id": p["owner_id"], "id": p["id"],
-                              "date": p["date"], "likes": p["likes"], "image": e["image"], "w": e["w"], "h": e["h"],
+                              "date": p["date"], "likes": p["likes"], "src": image_src(ds.name, e, p),
+                              "w": e["w"], "h": e["h"],
                               "blocks": [{"box": b["box"], "text": b["text"]} for b in e["blocks"]],
                               "kinds": c["kinds"], "texts": c["texts"]})
             stats[ds.name] = {"posts": len(ds.posts), "annotated": annotated, "usable": usable}
@@ -74,29 +82,31 @@ class Handler(AppHandler):
 def create(req: dict) -> dict:
     """{"base": {"ds", "key"}, "blocks": [base block ids to replace], "donors": [{"ds", "key", "block"}]}
     → saves the meme to output/ and returns {"file", "url", "recipe"}."""
+    blocks, donors = list(req["blocks"]), list(req["donors"])
+    if len(donors) != len(blocks):
+        raise ValueError(f"{len(blocks)} blocks to replace need {len(blocks)} donors, not {len(donors)}")
     entries: dict[str, dict] = {}
 
-    def post(ref: dict) -> tuple:
+    def entry(ref: dict) -> tuple[str, dict]:
         name = datasets.load_meta(ref["ds"])["name"]
         if name not in entries:
             entries[name] = annotations.load(name)
         e = entries[name].get(ref["key"])
         if not e or "error" in e:
             raise ValueError(f"{name}/{ref['key']} has no text blocks found")
-        return imgutil.read_image(datasets.folder(name) / e["image"]), e, name
+        return name, e
 
-    blocks, donors = list(req["blocks"]), list(req["donors"])
-    base_img, base, base_ds = post(req["base"])
+    (base_ds, base), found = entry(req["base"]), [entry(d) for d in donors]
     if not blocks or len(set(blocks)) != len(blocks) or not all(isinstance(i, int) and 0 <= i < len(base["blocks"]) for i in blocks):
         raise ValueError("Bad list of base blocks to replace")
-    if len(donors) != len(blocks):
-        raise ValueError(f"{len(blocks)} blocks to replace need {len(blocks)} donors, not {len(donors)}")
-    loaded = []
-    for d in donors:
-        img, e, name = post(d)
+    for d, (name, e) in zip(donors, found):
         if not isinstance(d["block"], int) or not 0 <= d["block"] < len(e["blocks"]):
             raise ValueError(f"{name}/{d['key']} has no block {d['block']}")
-        loaded.append((img, e, d["block"], name))
+
+    refs = [(base_ds, req["base"]["key"], base)] + [(name, d["key"], e) for d, (name, e) in zip(donors, found)]
+    with ThreadPoolExecutor(8) as ex:  # images not kept on disk are downloaded: all at once
+        base_img, *donor_imgs = ex.map(lambda r: post_image(*r), refs)
+    loaded = [(img, e, d["block"], name) for img, d, (name, e) in zip(donor_imgs, donors, found)]
 
     meme = compose.make_meme(base_img, base, blocks, [(img, e, j) for img, e, j, _ in loaded])
     OUTPUT.mkdir(exist_ok=True)
@@ -114,6 +124,50 @@ def create(req: dict) -> dict:
     (OUTPUT / f"{stem}.json").write_text(json.dumps(recipe, ensure_ascii=False, indent=1) + "\n", "utf-8")
     print(f"Created output/{stem}.jpg")
     return {"file": f"{stem}.jpg", "url": f"/output/{urllib.parse.quote(stem)}.jpg", "recipe": recipe}
+
+
+_cache: OrderedDict[str, bytes] = OrderedDict()  # downloaded images, the most recently used last
+_cache_lock = threading.Lock()
+CACHE_SIZE = 64
+
+
+def post_image(name: str, key: str, entry: dict) -> np.ndarray:
+    """The post's image: the dataset's local copy if the annotator kept one, else downloaded from VK
+    (and scaled to the size its text boxes were found on, should VK send another size)."""
+    path = annotations.local_image(name, entry)
+    if path:
+        return imgutil.read_image(path)
+    url = annotations.image_url(entry) or _old_entry_urls(name).get(key)
+    if not url:
+        raise ValueError(f"{name}/{key}: no local image and no address to download it from")
+    with _cache_lock:
+        data = _cache.get(url)
+        if data:
+            _cache.move_to_end(url)
+    if data is None:
+        data = imgutil.download(url)
+        with _cache_lock:
+            _cache[url] = data
+            while len(_cache) > CACHE_SIZE:
+                _cache.popitem(last=False)
+    img = imgutil.decode(data)
+    if img.shape[:2] != (entry["h"], entry["w"]):
+        img = cv2.resize(img, (entry["w"], entry["h"]), interpolation=cv2.INTER_AREA)
+    return img
+
+
+_urls: dict[str, tuple[float, dict]] = {}  # dataset → (posts.json mtime, {post key: image url})
+
+
+def _old_entry_urls(name: str) -> dict:
+    """Image addresses from the posts, for entries made before "url" was stored (the annotator's next
+    run adds it). Read once per dataset, not for every image."""
+    mtime = (datasets.folder(name) / datasets.POSTS).stat().st_mtime
+    with _cache_lock:
+        if name not in _urls or _urls[name][0] != mtime:
+            _urls[name] = (mtime, {annotations.key(p): annotations.image_url({}, p)
+                                   for p in datasets.load(name).posts if annotations.single_image(p)})
+        return _urls[name][1]
 
 
 def main() -> None:

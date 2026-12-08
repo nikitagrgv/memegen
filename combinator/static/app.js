@@ -21,7 +21,7 @@ const multiDs = () => state.selected.length > 1;
 // An image with its boxes, sized so that it is at most maxVh of the window's height.
 const fitted = (p, blocks, maxVh) =>
   `<div style="width:min(100%, calc(${maxVh}vh * ${(p.w / p.h).toFixed(4)})); margin: 0 auto">` +
-  boxedImage(fileUrl(p.ds, p.image), p.w, p.h, blocks) + '</div>';
+  boxedImage(p.src, p.w, p.h, blocks) + '</div>';
 
 const postHead = (p, extra = '') =>
   `<div class="card-head">${extra}` +
@@ -85,6 +85,7 @@ function renderWork() {
   const base = state.byRef.get(state.base);
   $('work').hidden = !base;
   $('create').disabled = $('random').disabled = !base;
+  $('generate').disabled = !state.pool.length;
   if (!base) return;
   const slots = replaced();
   const blocks = base.blocks.map((b, i) => {
@@ -216,9 +217,12 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closePicker(
 
 // ---------------------------------------------------------------- create
 
-$('create').addEventListener('click', async () => {
+let creating = false;
+async function createMeme() {
+  if (creating) return;
+  creating = true;
   const ref = r => { const p = state.byRef.get(r); return { ds: p.ds, key: p.key }; };
-  $('create').disabled = true;
+  $('create').disabled = $('generate').disabled = true;
   showStatus('Creating…', { progress: 'busy' });
   try {
     const r = await api('/api/create', { method: 'POST', body: {
@@ -231,9 +235,14 @@ $('create').addEventListener('click', async () => {
   } catch (err) {
     showStatus(`Couldn't create: ${err.message}`, { error: true });
   } finally {
+    creating = false;
     $('create').disabled = !replaced().length;
+    $('generate').disabled = !state.pool.length;
   }
-});
+}
+
+$('create').addEventListener('click', createMeme);
+$('generate').addEventListener('click', () => { randomAll(); createMeme(); });
 
 // ---------------------------------------------------------------- datasets & pool
 

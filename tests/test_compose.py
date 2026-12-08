@@ -1,4 +1,5 @@
 """Making a meme from synthetic images (compose.py)."""
+import time
 import unittest
 
 import numpy as np
@@ -57,6 +58,15 @@ class MakeMeme(unittest.TestCase):
         self.assertAlmostEqual(w / h, 4, delta=0.1)
         self.assertAlmostEqual((xs.min() + xs.max()) / 2, 200, delta=1)  # centered on the box
         self.assertAlmostEqual((ys.min() + ys.max()) / 2, 200, delta=1)
+
+    def test_big_text_on_a_photo_is_erased_fast(self):
+        # a 1400×300 caption of 150 px letters over a photo: full-size inpainting took ~100 s on such
+        img = np.random.default_rng(2).integers(0, 255, (1000, 1600, 3), np.uint8)
+        lines = [{"box": [100, 600, 1500, 750]}, {"box": [200, 750, 1400, 900]}]
+        entry = {"w": 1600, "h": 1000, "lines": lines, "blocks": [{"box": [100, 600, 1500, 900], "lines": [0, 1]}]}
+        t = time.perf_counter()
+        compose.erase(img, entry, 0)
+        self.assertLess(time.perf_counter() - t, 2.0)
 
     def test_needs_one_donor_per_block(self):
         base, entry = base_image()

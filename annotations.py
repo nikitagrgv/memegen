@@ -8,12 +8,14 @@
         if entry and not annotations.check(entry, cfg)["problem"]:
             ...                                   # a post that can be used to make memes
 
-Only posts with exactly one image are annotated (see single_image()); their images are saved
-in data/<dataset>/images/.
+Only posts with exactly one image are annotated (see single_image()). The images of usable posts
+may be kept in data/<dataset>/images/ (an annotator option); the others are only on VK.
+Posts that turned out not usable keep their entry, so they aren't downloaded again.
 
 annotations.json: {"format": 1, "detector": {models used}, "posts": {"<owner_id>_<id>": entry}}
 An entry:
-    image    the image inside the dataset folder, e.g. "images/-123_456.jpg"
+    url      where the image is on the web (VK)
+    image    its local copy inside the dataset folder, e.g. "images/-123_456.jpg", if it's kept
     w, h     its size in pixels
     lines    text lines found: {"box": [x0, y0, x1, y1], "text": what was read, "score": 0..1}
     blocks   the lines grouped into text blocks, top to bottom; a caption of several lines is one block:
@@ -29,6 +31,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from pathlib import Path
 
 import datasets
 
@@ -49,6 +52,24 @@ def single_image(post: dict) -> dict | None:
     if len(visual) == 1 and visual[0]["t"] == "photo" and (visual[0].get("full") or visual[0].get("thumb")):
         return visual[0]
     return None
+
+
+def photo_url(att: dict) -> str:
+    return att.get("full") or att["thumb"]
+
+
+def image_url(entry: dict, post: dict | None = None) -> str | None:
+    """The image's web address. Entries made before "url" was stored get it from their post."""
+    if entry.get("url"):
+        return entry["url"]
+    att = single_image(post) if post else None
+    return photo_url(att) if att else None
+
+
+def local_image(name: str, entry: dict) -> Path | None:
+    """The image's local copy, if it is kept."""
+    path = datasets.folder(name) / entry["image"] if entry.get("image") else None
+    return path if path and path.is_file() else None
 
 
 def load(name: str) -> dict:

@@ -117,5 +117,5 @@ function boxedImage(src, w, h, blocks, { cls = '', title = '' } = {}) {
            (b.label != null ? `<span>${esc(b.label)}</span>` : '') + '</div>';
   }).join('');
   return `<div class="boxed ${cls}" title="${esc(title)}" style="aspect-ratio:${w}/${h}">` +
-         `<img src="${safeUrl(src)}" loading="lazy" alt="">${boxes}</div>`;
+         `<img src="${safeUrl(src)}" loading="lazy" referrerpolicy="no-referrer" alt="">${boxes}</div>`;
 }

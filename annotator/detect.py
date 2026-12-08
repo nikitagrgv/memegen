@@ -68,7 +68,7 @@ class Detector:
 
         self._crop = get_rotate_crop_image
         self.engine = RapidOCR(params={
-            "Global.log_level": "warning",
+            "Global.log_level": "error",  # not a warning for every image without text
             "Global.use_cls": False,  # meme text is never upside down: the classifier only adds mistakes
             "Rec.lang_type": LangRec.ESLAV,
             "Rec.ocr_version": OCRVersion.PPOCRV5,

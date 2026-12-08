@@ -45,7 +45,7 @@ function imageWithBoxes(p) {
     title: `${p.check.kinds[i]} · score ${b.score}\n${b.text || '(nothing read)'}`,
   }));
   const lines = state.lines ? p.ann.lines.map(l => ({ box: l.box, cls: 'line', title: `${l.text || '(nothing read)'} · ${l.score}` })) : [];
-  return boxedImage(fileUrl(state.name, p.ann.image), p.ann.w, p.ann.h, [...lines, ...blocks]);
+  return boxedImage(p.src, p.ann.w, p.ann.h, [...lines, ...blocks]);
 }
 
 function textsList(p) {
@@ -173,7 +173,8 @@ $('run').addEventListener('click', async () => {
   try {
     const res = await fetch('/api/process', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: state.name, redo: $('redo').checked }), signal: aborter.signal,
+      body: JSON.stringify({ name: state.name, redo: $('redo').checked, keep_images: $('keep-images').checked }),
+      signal: aborter.signal,
     });
     if (!res.ok) throw new Error(`server returned ${res.status}`);
     for await (const m of ndjson(res)) {
@@ -191,9 +192,10 @@ $('run').addEventListener('click', async () => {
   }
   await loadDataset(state.name, { quiet: true });
   if (result) {
-    showStatus(result.processed
+    const removed = result.removed ? ` · ${plural(result.removed, 'image')} removed from disk` : '';
+    showStatus((result.processed
       ? `Processed ${plural(result.processed, 'image')}${result.failed ? `, ${fmtInt(result.failed)} failed (see “not usable”)` : ''}`
-      : 'Nothing to do: every single-image post is processed. Tick “redo” to find the text again.', { fade: true });
+      : 'Nothing to do: every single-image post is processed. Tick “redo” to find the text again.') + removed, { fade: true });
   }
 });
 
@@ -232,7 +234,9 @@ $('settings').addEventListener('submit', async e => {
 
 function savePrefs() {
   try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify({ name: state.name, show: state.show, sort: state.sort, lines: state.lines }));
+    localStorage.setItem(PREFS_KEY, JSON.stringify({
+      name: state.name, show: state.show, sort: state.sort, lines: state.lines, keepImages: $('keep-images').checked,
+    }));
   } catch { /* storage unavailable: prefs are optional */ }
 }
 
@@ -245,6 +249,8 @@ function savePrefs() {
   $('show').value = state.show;
   $('sort').value = state.sort;
   $('show-lines').checked = state.lines;
+  $('keep-images').checked = prefs.keepImages !== false;
+  $('keep-images').addEventListener('change', savePrefs);
   clearDataset();
   const untouched = loadReq;   // changes if the user picks a dataset before the list arrives
   try {

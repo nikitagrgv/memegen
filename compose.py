@@ -45,8 +45,30 @@ def erase(img: np.ndarray, entry: dict, block_id: int) -> None:
     for i in block["lines"]:
         lx0, ly0, lx1, ly1 = _clamp(_grow(entry["lines"][i]["box"], m), w, h)
         mask[ly0 - ry0:ly1 - ry0, lx0 - rx0:lx1 - rx0] = 255
-    roi = img[ry0:ry1, rx0:rx1]
-    roi[:] = cv2.inpaint(roi, mask, max(3, int(lh * 0.25)), cv2.INPAINT_TELEA)
+    _inpaint(img[ry0:ry1, rx0:rx1], mask)
+
+
+INPAINT_PX = 30_000  # inpaint at a resolution where the hole has at most about this many pixels
+INPAINT_RADIUS = 3
+
+
+def _inpaint(roi: np.ndarray, mask: np.ndarray) -> None:
+    """Fill the masked pixels of roi in place from the pixels around them. The fill is a blur, which looks
+    the same at any resolution, while inpainting at full size can take minutes (it grows with the hole's
+    area times the radius squared), so it's done on a shrunk copy and scaled back."""
+    holes = int(np.count_nonzero(mask))
+    if not holes:
+        return
+    s = min(1.0, (INPAINT_PX / holes) ** 0.5)
+    if s == 1.0:
+        roi[:] = cv2.inpaint(roi, mask, INPAINT_RADIUS, cv2.INPAINT_TELEA)
+        return
+    size = (max(1, round(roi.shape[1] * s)), max(1, round(roi.shape[0] * s)))
+    small = cv2.inpaint(cv2.resize(roi, size, interpolation=cv2.INTER_AREA),
+                        cv2.dilate(cv2.resize(mask, size, interpolation=cv2.INTER_NEAREST), np.ones((3, 3), np.uint8)),
+                        INPAINT_RADIUS, cv2.INPAINT_TELEA)
+    filled = cv2.resize(small, (roi.shape[1], roi.shape[0]), interpolation=cv2.INTER_LINEAR)
+    roi[mask > 0] = filled[mask > 0]
 
 
 def cut(img: np.ndarray, entry: dict, block_id: int) -> np.ndarray:

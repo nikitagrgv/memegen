@@ -14,7 +14,7 @@ import annotations
 import datasets
 import settings
 from annotator import process
-from webui.server import AppHandler, serve
+from webui.server import AppHandler, image_src, serve
 
 RUNNING = threading.Lock()  # one processing run at a time: the detector is heavy
 
@@ -62,6 +62,7 @@ class Handler(AppHandler):
             e = entries.get(annotations.key(p))
             posts.append({"key": annotations.key(p), "owner_id": p["owner_id"], "id": p["id"], "date": p["date"],
                           "likes": p["likes"], "thumb": att.get("thumb"),
+                          "src": image_src(ds.name, e, p) if e and "error" not in e else None,
                           "ann": e, "check": annotations.check(e, cfg) if e else None})
         meta = {k: v for k, v in ds.meta.items() if k != "reactions"}
         return self.send_json(200, {"meta": meta, "settings": cfg, "post_count": len(ds.posts), "posts": posts})
@@ -74,7 +75,7 @@ class Handler(AppHandler):
                 name = datasets.load_meta(req.get("name") or "")["name"]
             except (FileNotFoundError, ValueError) as e:
                 return self.emit(type="error", message=str(e))
-            result = process.run(name, redo=bool(req.get("redo")),
+            result = process.run(name, redo=bool(req.get("redo")), keep_images=req.get("keep_images") is not False,
                                  status=lambda text: self.emit(type="status", text=text),
                                  progress=lambda d, t: self.emit(type="progress", done=d, total=t))
             print(f"Annotated {name!r}: {result}")

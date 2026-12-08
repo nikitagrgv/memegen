@@ -17,8 +17,11 @@
     </label>
     <button id="run" type="button" class="primary big" disabled
             title="Download the images of the posts with exactly one image and find the text blocks on them">Process</button>
-    <label class="check" title="Find the text again on posts that already have results (their images aren't downloaded again)">
+    <label class="check" title="Find the text again on posts that already have results">
       <input type="checkbox" id="redo"> redo processed posts
+    </label>
+    <label class="check" title="Keep the images of usable posts in data/&lt;dataset&gt;/images/. Without it, nothing is saved (and copies kept before are deleted): the pages and the combinator take the images from VK">
+      <input type="checkbox" id="keep-images" checked> keep images on disk
     </label>
     <div id="status" class="status" hidden>
       <div class="bar" id="bar"><div id="bar-fill"></div></div>
