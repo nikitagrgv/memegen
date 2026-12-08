@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memebot annotator</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f9d55'/%3E%3Crect x='6' y='8' width='20' height='7' rx='1.5' fill='none' stroke='%23fff' stroke-width='2.5'/%3E%3Crect x='6' y='19' width='13' height='6' rx='1.5' fill='none' stroke='%23fff' stroke-width='2.5'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="row">
+    <label class="field ds-field">
+      <span>Dataset</span>
+      <select id="ds-select"></select>
+    </label>
+    <button id="run" type="button" class="primary big" disabled
+            title="Download the images of the posts with exactly one image and find the text blocks on them">Process</button>
+    <label class="check" title="Find the text again on posts that already have results (their images aren't downloaded again)">
+      <input type="checkbox" id="redo"> redo processed posts
+    </label>
+    <div id="status" class="status" hidden>
+      <div class="bar" id="bar"><div id="bar-fill"></div></div>
+      <span id="status-text"></span>
+    </div>
+  </div>
+
+  <div id="view-row" class="row controls" hidden>
+    <label>Show <select id="show">
+      <option value="usable">usable posts</option>
+      <option value="problem">not usable</option>
+      <option value="all">all processed</option>
+      <option value="todo">not processed</option>
+    </select></label>
+    <label>Sort <select id="sort">
+      <option value="likes">most liked</option>
+      <option value="date">newest</option>
+      <option value="blocks">most text blocks</option>
+    </select></label>
+    <label class="check" title="Also draw the text lines the blocks are made of"><input type="checkbox" id="show-lines"> lines</label>
+    <button id="settings-toggle" type="button" class="ghost" aria-expanded="false">⚙ Validation</button>
+    <span id="summary" class="muted"></span>
+  </div>
+
+  <form id="settings" class="row controls" hidden>
+    <span id="settings-fields" class="settings-fields"></span>
+    <button type="submit">Save</button>
+    <button id="settings-defaults" type="button" class="ghost">defaults</button>
+    <span class="muted">Used by the combinator too. Changes apply at once, no need to process again.</span>
+  </form>
+</header>
+
+<main>
+  <p id="empty" class="hint"></p>
+  <section id="cards" class="cards"></section>
+  <div id="sentinel"></div>
+</main>
+
+<div id="lightbox" class="modal" hidden></div>
+
+<script src="base.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

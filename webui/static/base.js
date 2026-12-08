@@ -1,0 +1,121 @@
+'use strict';
+// Page code shared by the apps; loaded before each app's own app.js.
+
+const VK = 'https://vk.com';
+const NEW_TAB = 'target="_blank" rel="noopener noreferrer"';
+const $ = id => document.getElementById(id);
+const isNum = v => typeof v === 'number' && !Number.isNaN(v);
+
+// ---------------------------------------------------------------- formatting
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const safeUrl = u => /^https?:\/\//i.test(u || '') || /^\/files\//.test(u || '') ? esc(u) : '#';
+const fmtInt = n => isNum(n) ? Math.round(n).toLocaleString('en-US') : '—';
+const fmtDate = ts => new Date(ts * 1000).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const fmtShort = ts => {   // "Nov 13, 22:35", with the year only if it's not this year
+  const d = new Date(ts * 1000);
+  return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+    ...(d.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) });
+};
+const fmtDay = ts => new Date(ts * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+const fmtSecs = s => s < 60 ? `${Math.round(s)}s` : `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
+const plural = (n, word) => `${fmtInt(n)} ${word}${n === 1 ? '' : 's'}`;
+const postUrl = p => `${VK}/wall${p.owner_id}_${p.id}`;
+
+// "Jan 1, 2024 — Dec 31, 2024" for a period {since, until} (until is exclusive); '' for the whole wall
+function fmtPeriod(period) {
+  const { since, until } = period || {};
+  if (since == null && until == null) return '';
+  return `${since != null ? fmtDay(since) : 'start'} — ${until != null ? fmtDay(until - 1) : 'now'}`;
+}
+
+// ---------------------------------------------------------------- server calls
+
+// JSON API call; throws an Error with the server's message on failure.
+async function api(url, { method = 'GET', body, signal } = {}) {
+  const res = await fetch(url, {
+    method, signal,
+    ...(body !== undefined && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `server returned ${res.status}`);
+  return res.json();
+}
+
+// Lines of an NDJSON response (progress messages, then a result).
+async function* ndjson(res) {
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = '', from = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += value;
+    let i;
+    while ((i = buf.indexOf('\n', from)) >= 0) {
+      const line = buf.slice(0, i);
+      buf = buf.slice(i + 1);
+      from = 0;
+      if (line.trim()) yield JSON.parse(line);
+    }
+    from = buf.length;   // a big result line arrives in many chunks: don't rescan it
+  }
+  if (buf.trim()) yield JSON.parse(buf);
+}
+
+// URL of a file inside a dataset folder, e.g. fileUrl('memes', 'images/-1_2.jpg')
+const fileUrl = (dataset, rel) => `/files/${encodeURIComponent(dataset)}/${rel.split('/').map(encodeURIComponent).join('/')}`;
+
+// ---------------------------------------------------------------- datasets dropdown
+
+const datasetLabel = d => {
+  const g = d.group?.name && d.group.name !== d.name ? ` — ${d.group.name}` : '';
+  return `${d.name}${g} · ${fmtInt(d.post_count)} posts · ${fmtDay(d.fetched_at)}`;
+};
+
+function fillDatasetSelect(sel, list, current, empty = 'no datasets yet: fetch one in the collector') {
+  sel.innerHTML = '';
+  sel.append(new Option(list.length ? '— choose a dataset —' : empty, ''));
+  for (const d of list) sel.append(new Option(datasetLabel(d), d.name));
+  sel.value = current || '';
+}
+
+// ---------------------------------------------------------------- status line & progress bar
+
+const statusHooks = [];   // called after every status change
+let statusTimer = 0;
+function showStatus(text, { progress = null, error = false, fade = false } = {}) {
+  clearTimeout(statusTimer);
+  if (fade) statusTimer = setTimeout(() => { $('status').hidden = true; }, 4000);   // success notes go away
+  $('status').hidden = false;
+  $('status').classList.toggle('error', error);
+  $('status-text').textContent = text;
+  const bar = $('bar');
+  bar.hidden = progress === null;   // no bar once loading is finished
+  bar.classList.toggle('busy', progress === 'busy');
+  $('bar-fill').style.width = typeof progress === 'number' ? `${(progress * 100).toFixed(1)}%` : '';
+  statusHooks.forEach(f => f());
+}
+
+let progressStart = 0;
+const startProgress = () => { progressStart = Date.now(); };
+function showProgress(done, total, what = 'Fetched', unit = 'posts') {
+  const frac = total ? done / total : 1;
+  const elapsed = (Date.now() - progressStart) / 1000;
+  const eta = frac > 0.03 && frac < 1 ? ` · ~${fmtSecs(elapsed / frac - elapsed)} left` : '';
+  showStatus(`${what} ${fmtInt(done)} / ${fmtInt(total)} ${unit} · ${Math.floor(frac * 100)}%${eta}`, { progress: Math.min(frac, 0.999) });
+}
+
+// ---------------------------------------------------------------- image with text boxes
+
+// An image with its text blocks drawn over it. blocks: [{box: [x0, y0, x1, y1], cls, label, title}]
+// in image pixels (w × h); boxes are placed in % so the image can be shown at any size.
+function boxedImage(src, w, h, blocks, { cls = '', title = '' } = {}) {
+  const pct = (v, of) => `${(v / of * 100).toFixed(3)}%`;
+  const boxes = blocks.map((b, i) => {
+    const [x0, y0, x1, y1] = b.box;
+    return `<div class="box ${b.cls || ''}" data-i="${b.i ?? i}" title="${esc(b.title || '')}" ` +
+           `style="left:${pct(x0, w)};top:${pct(y0, h)};width:${pct(x1 - x0, w)};height:${pct(y1 - y0, h)}">` +
+           (b.label != null ? `<span>${esc(b.label)}</span>` : '') + '</div>';
+  }).join('');
+  return `<div class="boxed ${cls}" title="${esc(title)}" style="aspect-ratio:${w}/${h}">` +
+         `<img src="${safeUrl(src)}" loading="lazy" alt="">${boxes}</div>`;
+}

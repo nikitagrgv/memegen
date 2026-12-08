@@ -1,0 +1,15 @@
+/* Annotator's own look; the shared parts are in /base.css (webui/static). */
+:root { --page: 1400px; }
+
+#summary { margin-left: auto; }
+.settings-fields { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.settings-fields label { display: flex; align-items: center; gap: 6px; color: var(--muted); cursor: help; }
+.settings-fields input { width: 80px; }
+
+.card .thumb { width: 100%; border-radius: 8px; display: block; opacity: .55; }
+.card .boxed { cursor: zoom-in; }
+
+#lightbox { cursor: zoom-out; }
+#lightbox .modal-box { width: auto; max-width: 100%; }
+#lightbox .boxed { cursor: zoom-out; }
+#lightbox .texts { margin-top: 10px; max-width: 900px; }

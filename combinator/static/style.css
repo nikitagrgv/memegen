@@ -1,0 +1,28 @@
+/* Combinator's own look; the shared parts are in /base.css (webui/static). */
+:root { --page: 1400px; }
+
+.ds-multi { flex: 1 1 auto; }
+.ds-list { display: flex; flex-wrap: wrap; gap: 6px 8px; min-height: 31px; align-items: center; }
+.ds-chip { display: flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 999px; padding: 3px 12px 3px 8px; font-size: 13.5px; color: var(--text); cursor: pointer; background: var(--input); }
+.ds-chip:has(input:checked) { border-color: var(--accent); background: var(--score-bg); }
+.ds-chip small { color: var(--muted); }
+.field .ds-chip input { min-width: 0; padding: 0; margin: 0; }
+
+.work { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+.panel { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px; min-width: 0; }
+.panel.wide { grid-column: 1 / -1; }
+.panel-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 10px; }
+.panel-head h2 { margin: 0; font-size: 17px; }
+.panel-head .end { margin-left: auto; display: flex; gap: 6px; }
+@media (max-width: 900px) { .work { grid-template-columns: 1fr; } }
+
+#result img { max-height: 70vh; }
+#result img { display: block; max-width: 100%; margin: 0 auto; border-radius: 8px; }
+.box.pick { cursor: pointer; }
+.box.pick:hover { background: color-mix(in srgb, var(--box-sel) 25%, transparent); }
+.slot { font-weight: 700; color: var(--box-sel); }
+.card-head .src { max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+#picker-cards .card { cursor: pointer; }
+#picker-cards .card:hover { border-color: var(--accent); }
+#picker-cards .boxed img { pointer-events: none; }

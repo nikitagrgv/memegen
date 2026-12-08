@@ -1,0 +1,5 @@
+# The collector needs only the standard library. The annotator and the combinator need these:
+numpy
+opencv-python-headless
+onnxruntime
+rapidocr>=3.10
