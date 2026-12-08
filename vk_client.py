@@ -206,8 +206,44 @@ def fetch_by_id(vk: VK, posts: list[dict]) -> list[dict]:
     return out
 
 
-def fetch_all_posts(vk: VK, owner: dict, progress=None, workers: int = 3) -> dict:
-    """Fetch the whole wall. progress(done, total) is called from this thread."""
+def fetch_all_posts(vk: VK, owner: dict, progress=None, workers: int = 3,
+                    since: int | None = None, until: int | None = None, status=None) -> dict:
+    """Fetch the wall's posts with since <= date < until (unix times; None = no limit on that side).
+
+    progress(done, total) and status(text) are called from this thread. The wall is newest first,
+    so with a period only its pages are fetched: they are found by binary search over the pages.
+    """
+    pages: dict[int, dict] = {}  # page index → wall.get response
+
+    def page(i: int) -> dict:
+        if i not in pages:
+            pages[i] = vk.call("wall.get", **owner, count=PAGE, offset=i * PAGE)
+        return pages[i]
+
+    def dates(i: int) -> list[int]:  # without the pinned post, which can be from any time
+        return [p["date"] for p in page(i).get("items", []) if not p.get("is_pinned")]
+
+    def first_page(cond) -> int:
+        """First page for which cond(dates) holds; it must hold for every page after it too."""
+        lo, hi = 0, n_pages
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if cond(dates(mid)):
+                hi = mid
+            else:
+                lo = mid + 1
+        return lo
+
+    total = page(0).get("count", 0)
+    n_pages = max(1, -(-total // PAGE))
+    first, last = 0, n_pages - 1
+    if (since is not None or until is not None) and status:
+        status("Finding the period on the wall…")
+    if until is not None:  # skip the pages that are newer than the period
+        first = first_page(lambda ds: not ds or min(ds) < until)
+    if since is not None:  # and the ones older than it
+        last = first_page(lambda ds: not ds or max(ds) < since) - 1
+
     posts: dict[int, dict] = {}
     reactions: dict[str, dict] = {}
 
@@ -215,23 +251,26 @@ def fetch_all_posts(vk: VK, owner: dict, progress=None, workers: int = 3) -> dic
         for k, v in _reaction_types(resp.get("reaction_sets")).items():
             reactions.setdefault(k, v)
         for p in resp.get("items", []):
-            posts[p["id"]] = simplify_post(p)  # dedupes posts shifted by new posts during the fetch
+            if (since is None or p["date"] >= since) and (until is None or p["date"] < until):
+                posts[p["id"]] = simplify_post(p)  # dedupes posts shifted by new posts during the fetch
 
-    first = vk.call("wall.get", **owner, count=PAGE, offset=0)
-    total = first.get("count", 0)
-    absorb(first)
-    done = PAGE
+    wanted = range(first, last + 1)
+    todo = [i for i in wanted if i not in pages]
+    for resp in pages.values():  # pages the search already fetched (page 0 may hold a pinned post of the period)
+        absorb(resp)
+    in_range = max(0, min(len(wanted) * PAGE, total - first * PAGE))  # roughly the posts in these pages
+    done = len(wanted) - len(todo)
     if progress:
-        progress(min(done, total), total)
+        progress(min(done * PAGE, in_range), in_range)
 
     ex = ThreadPoolExecutor(workers)
     try:
-        futures = [ex.submit(vk.call, "wall.get", **owner, count=PAGE, offset=o) for o in range(PAGE, total, PAGE)]
+        futures = [ex.submit(page, i) for i in todo]
         for f in as_completed(futures):
             absorb(f.result())
-            done += PAGE
+            done += 1
             if progress:
-                progress(min(done, total), total)
+                progress(min(done * PAGE, in_range), in_range)
     finally:
         ex.shutdown(wait=False, cancel_futures=True)
 

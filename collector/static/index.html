@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Memebot collector</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232a6ad3'/%3E%3Cpath d='M8 21h4V11H8zm6 0h4V7h-4zm6 0h4v-7h-4z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="base.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -24,20 +25,33 @@
     </div>
   </div>
 
-  <form id="fetch-form" class="row">
-    <label class="field grow">
-      <span>Group link</span>
-      <input id="group" placeholder="https://vk.com/yaznayumir" autocomplete="off" spellcheck="false" required>
-    </label>
-    <label class="field">
-      <span>API token</span>
-      <input id="token" type="password" autocomplete="off" spellcheck="false">
-    </label>
-    <label id="name-field" class="field name-field">
-      <span>Save as <span id="name-hint"></span></span>
-      <input id="ds-name" placeholder="dataset name" autocomplete="off" spellcheck="false" required maxlength="64">
-    </label>
-    <button id="run" type="submit" title="Fetch the whole wall from VK and save it as a dataset">Fetch</button>
+  <form id="fetch-form">
+    <div class="row">
+      <label class="field grow">
+        <span>Group link</span>
+        <input id="group" placeholder="https://vk.com/yaznayumir" autocomplete="off" spellcheck="false" required>
+      </label>
+      <label class="field">
+        <span>API token</span>
+        <input id="token" type="password" autocomplete="off" spellcheck="false">
+      </label>
+    </div>
+    <div class="row">
+      <div class="field">
+        <span id="period-label">Period</span>
+        <div class="period-inputs">
+          <input id="since" type="date" title="First day to fetch (empty: from the first post)" aria-label="From">
+          –
+          <input id="until" type="date" title="Last day to fetch (empty: up to now)" aria-label="To">
+          <button id="period-clear" type="button" class="ghost" title="Whole wall">×</button>
+        </div>
+      </div>
+      <label id="name-field" class="field name-field grow">
+        <span>Save as <span id="name-hint"></span></span>
+        <input id="ds-name" placeholder="dataset name" autocomplete="off" spellcheck="false" required maxlength="64">
+      </label>
+      <button id="run" type="submit" class="primary big" title="Fetch the wall from VK and save it as a dataset">Fetch</button>
+    </div>
   </form>
 
   <div class="row controls">
@@ -75,6 +89,7 @@
   <div id="sentinel"></div>
 </main>
 
+<script src="base.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

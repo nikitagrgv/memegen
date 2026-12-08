@@ -10,10 +10,12 @@ The collector (python -m collector) creates them; other scripts read them:
 Or run `python datasets.py` to list them.
 
 One dataset is one folder:
-    data/<name>/meta.json    small: where the posts came from and when (see below)
-    data/<name>/posts.json   list of posts, newest first, one post per line
-Other scripts may keep their own files in that folder: fetching the dataset again only
-replaces these two, deleting it removes the whole folder.
+    data/<name>/meta.json         small: where the posts came from and when (see below)
+    data/<name>/posts.json        list of posts, newest first, one post per line
+    data/<name>/annotations.json  text found on the images (annotations.py, made by the annotator)
+    data/<name>/images/           the images the annotator downloaded
+    data/<name>/memes/            what the combinator made
+Fetching the dataset again only replaces meta.json and posts.json; deleting it removes the whole folder.
 
 meta.json:
     format          FORMAT of the files
@@ -22,6 +24,8 @@ meta.json:
     group           {id, name, screen_name, photo, members}, or just {name} for a user's wall
     fetched_at      unix time
     fetch_seconds   how long the fetch took
+    period          {"since", "until"}: only posts with since <= date < until were fetched (unix times,
+                    None = no limit on that side; both None = the whole wall)
     wall_total      posts on the wall according to VK
     post_count      posts saved (len(posts))
     reactions       {reaction id: {title, icon}}: the names of the ids used in post["rx"]
@@ -91,9 +95,9 @@ def _folders() -> list[Path]:
         return []
 
 
-def _folder(name: str) -> Path:
-    """The dataset's folder. Names are case-insensitive (as folder names on Windows are), so
-    an existing folder that differs only in case is the same dataset on every OS."""
+def folder(name: str) -> Path:
+    """The dataset's folder (ValueError for a bad name). Names are case-insensitive, as folder names
+    on Windows are, so an existing folder that differs only in case is the same dataset on every OS."""
     name = check_name(name)
     key = name.casefold()
     return next((d for d in _folders() if d.name.casefold() == key), DATA_DIR / name)
@@ -105,11 +109,11 @@ def names() -> list[str]:
 
 
 def exists(name: str) -> bool:
-    return (_folder(name) / META).is_file()
+    return (folder(name) / META).is_file()
 
 
 def load_meta(name: str) -> dict:
-    d = _folder(name)
+    d = folder(name)
     try:
         meta = json.loads((d / META).read_text("utf-8"))
     except FileNotFoundError:
@@ -118,7 +122,7 @@ def load_meta(name: str) -> dict:
 
 
 def load_posts(name: str) -> list[dict]:
-    return json.loads((_folder(name) / POSTS).read_text("utf-8"))
+    return json.loads((folder(name) / POSTS).read_text("utf-8"))
 
 
 def load(name: str) -> Dataset:
@@ -140,7 +144,7 @@ def list_all() -> list[dict]:
 def save(name: str, meta: dict, posts: list[dict]) -> str:
     """Create or replace a dataset. Returns its name as stored: an existing dataset's name wins
     over one that differs only in case."""
-    d = _folder(name)
+    d = folder(name)
     d.mkdir(parents=True, exist_ok=True)
     meta = {"format": FORMAT, **{k: v for k, v in meta.items() if k != "name"}, "post_count": len(posts)}
     # Posts first: a dataset counts as existing once its meta.json is there.
@@ -151,7 +155,7 @@ def save(name: str, meta: dict, posts: list[dict]) -> str:
 
 def delete(name: str) -> bool:
     """Delete the dataset's whole folder. False if there was nothing to delete."""
-    d = _folder(name)
+    d = folder(name)
     if not d.is_dir():
         return False
     shutil.rmtree(d)

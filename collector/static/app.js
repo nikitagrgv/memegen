@@ -1,11 +1,8 @@
 'use strict';
 
-const VK = 'https://vk.com';
 const BATCH = 30;                       // posts rendered per infinite-scroll step
-const NEW_TAB = 'target="_blank" rel="noopener noreferrer"';
 const PREFS_KEY = 'memebot.collector.prefs';
 const EMPTY_HINT = 'Choose a dataset above, or fetch a new one from a VK group.';
-const $ = id => document.getElementById(id);
 
 // ---------------------------------------------------------------- metrics
 
@@ -43,8 +40,6 @@ function buildMetrics(reactionTypes) {
                             get: p => { const rx = rxOf(p); return rx && (rx[id] || 0); } };
   }
 }
-
-const isNum = v => typeof v === 'number' && !Number.isNaN(v);
 
 // Each post's value divided by the mean value of N posts before and N after it (in time order).
 function outstanding(posts, get, n) {
@@ -129,19 +124,8 @@ function resort() {
 
 // ---------------------------------------------------------------- formatting
 
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const safeUrl = u => /^https?:\/\//i.test(u || '') ? esc(u) : '#';
-const fmtInt = n => isNum(n) ? Math.round(n).toLocaleString('en-US') : '—';
 const fmtPct = v => { const x = v * 100; return (x < 10 ? x.toFixed(2) : x.toFixed(1)) + '%'; };
-const fmtDate = ts => new Date(ts * 1000).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-const fmtShort = ts => {   // "Nov 13, 22:35", with the year only if it's not this year
-  const d = new Date(ts * 1000);
-  return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
-    ...(d.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) });
-};
-const fmtDay = ts => new Date(ts * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 const fmtDur = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-const fmtSecs = s => s < 60 ? `${Math.round(s)}s` : `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
 
 function fmtMetric(key, v) {
   if (!isNum(v)) return '—';
@@ -336,7 +320,8 @@ function renderGroup(m) {
     (g.photo ? `<img src="${safeUrl(g.photo)}" alt="" referrerpolicy="no-referrer">` : '') +
     `<div><div class="name">${link ? `<a href="${safeUrl(link)}" ${NEW_TAB}>${esc(g.name)}</a>` : esc(g.name || '')}</div>` +
     `<div class="muted">${meta.join(' · ')}</div>` +
-    `<div class="muted" title="${esc(`data/${m.name}/ · fetched from ${m.source}`)}">dataset “${esc(m.name)}” · fetched ${fmtDate(m.fetched_at)}</div></div>`;
+    `<div class="muted" title="${esc(`data/${m.name}/ · fetched from ${m.source}`)}">dataset “${esc(m.name)}” · fetched ${fmtDate(m.fetched_at)}` +
+    `${fmtPeriod(m.period) ? ` · period ${fmtPeriod(m.period)}` : ''}</div></div>`;
   $('group-info').hidden = false;
 }
 
@@ -442,6 +427,8 @@ function updateMini() {
   $('mini-summary').textContent = parts.join('  ·  ');
 }
 
+statusHooks.push(updateMini);   // the collapsed menu shows the status too
+
 function setCollapsed(on) {
   state.collapsed = on;
   document.querySelector('.topbar').classList.toggle('collapsed', on);
@@ -463,50 +450,7 @@ $('o-n').addEventListener('change', e => {
   resort();
 });
 
-// ---------------------------------------------------------------- status & progress bar
-
-let statusTimer = 0;
-function showStatus(text, { progress = null, error = false, fade = false } = {}) {
-  clearTimeout(statusTimer);
-  if (fade) statusTimer = setTimeout(() => { $('status').hidden = true; }, 4000);   // success notes go away
-  $('status').hidden = false;
-  $('status').classList.toggle('error', error);
-  $('status-text').textContent = text;
-  const bar = $('bar');
-  bar.hidden = progress === null;   // no bar once loading is finished
-  bar.classList.toggle('busy', progress === 'busy');
-  $('bar-fill').style.width = typeof progress === 'number' ? `${(progress * 100).toFixed(1)}%` : '';
-  updateMini();
-}
-
-let fetchStart = 0;
-function showProgress({ done, total }) {
-  const frac = total ? done / total : 1;
-  const elapsed = (Date.now() - fetchStart) / 1000;
-  const eta = frac > 0.03 && frac < 1 ? ` · ~${fmtSecs(elapsed / frac - elapsed)} left` : '';
-  showStatus(`Fetched ${fmtInt(done)} / ${fmtInt(total)} posts · ${Math.floor(frac * 100)}%${eta}`, { progress: Math.min(frac, 0.999) });
-}
-
 // ---------------------------------------------------------------- fetching
-
-async function* ndjson(res) {
-  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buf = '', from = 0;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += value;
-    let i;
-    while ((i = buf.indexOf('\n', from)) >= 0) {
-      const line = buf.slice(0, i);
-      buf = buf.slice(i + 1);
-      from = 0;
-      if (line.trim()) yield JSON.parse(line);
-    }
-    from = buf.length;   // the big result line arrives in many chunks: don't rescan it
-  }
-  if (buf.trim()) yield JSON.parse(buf);
-}
 
 // Shows a dataset: meta from data/<name>/meta.json (plus "name"), posts from posts.json.
 function showData(meta, posts) {
@@ -540,28 +484,55 @@ function setRunning(on) {
   $('run').classList.toggle('stop', on);
 }
 
+// ---------------------------------------------------------------- period of a fetch
+
+// The two day inputs → {since, until} in unix time: from the first day's local midnight up to
+// (not including) the midnight after the last day; null on a side that is left empty.
+function periodBounds() {
+  const midnight = (day, plusDays = 0) => {
+    if (!day) return null;
+    const d = new Date(`${day}T00:00:00`);
+    d.setDate(d.getDate() + plusDays);
+    return d.getTime() / 1000;
+  };
+  return { since: midnight($('since').value), until: midnight($('until').value, 1) };
+}
+
+function updatePeriodLabel() {
+  const { since, until } = periodBounds();
+  const bad = since != null && until != null && since >= until;
+  $('period-label').textContent = bad ? 'Period · the start is after the end' : since == null && until == null ? 'Period · whole wall' : 'Period';
+  $('period-label').classList.toggle('bad', bad);
+  $('period-clear').hidden = since == null && until == null;
+}
+
+for (const id of ['since', 'until']) $(id).addEventListener('change', () => { updatePeriodLabel(); savePrefs(); });
+$('period-clear').addEventListener('click', () => { $('since').value = $('until').value = ''; updatePeriodLabel(); savePrefs(); });
+
 $('fetch-form').addEventListener('submit', async e => {
   e.preventDefault();
   if (aborter) { aborter.abort(); return; }   // the Fetch button doubles as Stop
   const name = $('ds-name').value.trim();
   const bad = nameProblem(name);
   if (bad) { showStatus(bad, { error: true }); $('ds-name').focus(); return; }
+  const { since, until } = periodBounds();
+  if (since != null && until != null && since >= until) { showStatus('The period starts after it ends', { error: true }); return; }
   savePrefs();
   aborter = new AbortController();
   setRunning(true);
-  fetchStart = Date.now();
+  startProgress();
   showStatus('Starting…', { progress: 'busy' });
   try {
     const res = await fetch('/api/fetch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ group: $('group').value, token: $('token').value, name }),
+      body: JSON.stringify({ group: $('group').value, token: $('token').value, name, since, until }),
       signal: aborter.signal,
     });
     if (!res.ok) throw new Error(`server returned ${res.status}`);
     for await (const m of ndjson(res)) {
       if (m.type === 'status') showStatus(m.text, { progress: 'busy' });
-      else if (m.type === 'progress') showProgress(m);
+      else if (m.type === 'progress') showProgress(m.done, m.total);
       else if (m.type === 'error') showStatus(m.message, { error: true });
       else if (m.type === 'result') {
         loadReq++;   // a dataset load still in flight must not replace what was just fetched
@@ -603,10 +574,7 @@ function renderDatasetSelect() {
   const sel = $('ds-select'), current = state.data?.name ?? '';
   sel.innerHTML = '';
   sel.append(new Option(datasets.length ? '— choose a dataset —' : 'no datasets yet: fetch one below', ''));
-  for (const d of datasets) {
-    const g = d.group?.name && d.group.name !== d.name ? ` — ${d.group.name}` : '';
-    sel.append(new Option(`${d.name}${g} · ${fmtInt(d.post_count)} posts · ${fmtDay(d.fetched_at)}`, d.name));
-  }
+  for (const d of datasets) sel.append(new Option(datasetLabel(d), d.name));
   sel.value = current;
   $('ds-del').disabled = !current;
 }
@@ -716,6 +684,7 @@ function savePrefs() {
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify({
       group: $('group').value, name: nameTouched ? $('ds-name').value : '', dataset: state.data?.name ?? '',
+      since: $('since').value, until: $('until').value,
       oMetric: state.oMetric, oN: state.oN,
       th: state.th,   // includes the remembered threshold value of every metric
     }));
@@ -731,6 +700,9 @@ function loadPrefs() {
   $('group').value = prefs.group ?? '';
   nameTouched = !!prefs.name;
   $('ds-name').value = prefs.name || nameFromLink($('group').value);
+  $('since').value = prefs.since || '';
+  $('until').value = prefs.until || '';
+  updatePeriodLabel();
   if (prefs.oMetric) state.oMetric = prefs.oMetric;
   if (prefs.oN) state.oN = prefs.oN;
   if (prefs.th) state.th = { on: !!prefs.th.on, metric: prefs.th.metric || 'likes', values: prefs.th.values || {} };
