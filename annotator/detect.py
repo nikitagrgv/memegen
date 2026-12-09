@@ -62,7 +62,10 @@ def ensure_model(status=None) -> Path:
 
 
 class Detector:
-    def __init__(self, status=None):
+    """Works on one image at a time: to detect in parallel, give each thread its own (see process.py)."""
+
+    def __init__(self, status=None, threads: int | None = None):
+        """threads: CPU threads it uses for one image; None: ONNX Runtime's default, one per core."""
         from rapidocr import LangRec, ModelType, OCRVersion, RapidOCR
         from rapidocr.utils.process_img import get_rotate_crop_image
 
@@ -74,6 +77,7 @@ class Detector:
             "Rec.ocr_version": OCRVersion.PPOCRV5,
             "Rec.model_type": ModelType.MOBILE,
             "Rec.model_path": str(ensure_model(status)),
+            **({"EngineConfig.onnxruntime.intra_op_num_threads": threads} if threads else {}),
         })
 
     def __call__(self, img: np.ndarray) -> dict:

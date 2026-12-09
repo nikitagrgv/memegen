@@ -46,6 +46,14 @@ select, input[type=number], input[type=date] { background: var(--input); border:
 /* dataset picker */
 .ds-field { flex: 0 1 460px; min-width: 0; }
 .ds-field select { width: 100%; padding: 7px 8px; text-overflow: ellipsis; }
+/* several datasets: checkbox chips, see datasetChips() */
+.ds-multi { flex: 1 1 auto; }
+.ds-list { display: flex; flex-wrap: wrap; gap: 6px 8px; min-height: 31px; align-items: center; }
+.ds-chip { display: flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 999px; padding: 3px 12px 3px 8px; font-size: 13.5px; color: var(--text); cursor: pointer; background: var(--input); }
+.ds-chip:has(input:checked) { border-color: var(--accent); background: var(--score-bg); }
+.ds-chip small { color: var(--muted); }
+.field .ds-chip input { min-width: 0; padding: 0; margin: 0; }
+.ds-chip:has(input:disabled) { opacity: .6; cursor: default; }
 
 button { background: var(--card); border: 1px solid var(--border); border-radius: 7px; padding: 5px 12px; cursor: pointer; }
 button:disabled { opacity: .5; cursor: default; }

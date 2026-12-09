@@ -20,6 +20,9 @@ SPEC = {
                   "Text blocks read with a lower recognition score (0..1) than this are junk"),
     "watermark_area": (1.0, 0.0, 10.0, "Watermark area, %",
                        "Text blocks at the image's top or bottom edge smaller than this % of the image are watermarks"),
+    "max_text_area": (50.0, 1.0, 100.0, "Max text area, %",
+                      "Posts whose text blocks (not junk or watermarks) cover more than this % of the image are not "
+                      "used: usually a screenshot or a wall of text, with little picture left"),
 }
 
 

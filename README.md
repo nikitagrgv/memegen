@@ -21,7 +21,7 @@ Each is a local web page; start it with its `run_*.bat` / `run_*.sh` (or `python
 | App | Port | What it does |
 |---|---|---|
 | collector  | 8765 | Fetches a group's wall (or a period of it) into a named dataset, and shows its posts |
-| annotator  | 8766 | Downloads the images of posts with exactly one image and finds the text blocks on them; shows the boxes; validation settings (max text blocks etc.) |
+| annotator  | 8766 | Downloads the images of posts with exactly one image and finds the text blocks on them, for one or more datasets at a time; shows the boxes and why posts aren't used; validation settings (max text blocks, max text area etc.) |
 | combinator | 8767 | Takes a base post and one text donor per text block of it, from one or more datasets, by hand or 🎲, and creates the meme |
 
 The order: collect → annotate → combine.

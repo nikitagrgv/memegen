@@ -1,4 +1,5 @@
-"""Annotator: finds the text blocks on the images of a dataset's single-image posts, and shows them.
+"""Annotator: finds the text blocks on the images of datasets' single-image posts, and shows them.
+Several datasets can be processed in one run (in turns, see process.py).
 
 Run from the project root:
     python -m annotator                     → serves http://127.0.0.1:8766 and opens it in the browser
@@ -12,6 +13,7 @@ from pathlib import Path
 
 import annotations
 import datasets
+import imgutil
 import settings
 from annotator import process
 from webui.server import AppHandler, image_src, serve
@@ -41,12 +43,13 @@ class Handler(AppHandler):
         return False
 
     def _settings(self):
-        spec = {k: {"default": d, "min": lo, "max": hi, "label": label, "help": hlp}
+        spec = {k: {"default": d, "min": lo, "max": hi, "label": label, "help": hlp, "integer": isinstance(d, int)}
                 for k, (d, lo, hi, label, hlp) in settings.SPEC.items()}
         return self.send_json(200, {"settings": settings.load(), "spec": spec})
 
     def _annotations(self, name: str):
-        """The dataset's single-image posts with their annotation and its validation."""
+        """The dataset's single-image posts with their annotation and its validation; how many of the
+        other posts there are, by why they aren't annotated ({"several": 12, "video": 3, ...})."""
         try:
             ds = datasets.load(name)
         except FileNotFoundError as e:
@@ -54,10 +57,12 @@ class Handler(AppHandler):
         except ValueError as e:
             return self.send_json(400, {"error": str(e)})
         entries, cfg = annotations.load(ds.name), settings.load()
-        posts = []
+        posts, skipped = [], {}
         for p in ds.posts:
             att = annotations.single_image(p)
             if not att:
+                why = annotations.why_not_single(p)
+                skipped[why] = skipped.get(why, 0) + 1
                 continue
             e = entries.get(annotations.key(p))
             posts.append({"key": annotations.key(p), "owner_id": p["owner_id"], "id": p["id"], "date": p["date"],
@@ -65,20 +70,29 @@ class Handler(AppHandler):
                           "src": image_src(ds.name, e, p) if e and "error" not in e else None,
                           "ann": e, "check": annotations.check(e, cfg) if e else None})
         meta = {k: v for k, v in ds.meta.items() if k != "reactions"}
-        return self.send_json(200, {"meta": meta, "settings": cfg, "post_count": len(ds.posts), "posts": posts})
+        return self.send_json(200, {"meta": meta, "settings": cfg, "post_count": len(ds.posts), "posts": posts,
+                                    "skipped": skipped})
 
     def _process(self, req: dict) -> None:
+        """{"names": [datasets, done in turns], "redo", "retry": [kinds of errors], "keep_images"}"""
         if not RUNNING.acquire(blocking=False):
             return self.emit(type="error", message="Already processing (in another tab?)")
         try:
+            names = req.get("names")
+            if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
+                return self.emit(type="error", message="Choose the datasets to process")
+            retry = req.get("retry", list(process.RETRY))
+            if not isinstance(retry, list) or not set(retry) <= set(imgutil.ERROR_KINDS):
+                return self.emit(type="error", message=f"retry: kinds of errors, from {', '.join(imgutil.ERROR_KINDS)}")
             try:
-                name = datasets.load_meta(req.get("name") or "")["name"]
+                names = [datasets.load_meta(n)["name"] for n in names]
             except (FileNotFoundError, ValueError) as e:
                 return self.emit(type="error", message=str(e))
-            result = process.run(name, redo=bool(req.get("redo")), keep_images=req.get("keep_images") is not False,
+            result = process.run(names, redo=bool(req.get("redo")), retry=frozenset(retry),
+                                 keep_images=req.get("keep_images") is not False,
                                  status=lambda text: self.emit(type="status", text=text),
                                  progress=lambda d, t: self.emit(type="progress", done=d, total=t))
-            print(f"Annotated {name!r}: {result}")
+            print(f"Annotated {', '.join(names)}: {result}")
             self.emit(type="result", **result)
         finally:
             RUNNING.release()

@@ -1,13 +1,20 @@
-"""Annotating a dataset: find the text on the images of its single-image posts.
+"""Annotating datasets: find the text on the images of their single-image posts.
 
 Each image is downloaded into memory, the text on it found and validated (settings.py). A copy is
 written to data/<dataset>/images/ only for usable posts, and only with keep_images. Every post keeps
-its entry in annotations.json, so the next run skips it, usable or not (failed downloads are retried).
+its entry in annotations.json, so the next run skips it, usable or not. A post whose image failed is
+tried again only for the kinds of errors in retry (by default timeouts and the like, not 404s), or when
+its image address changed (the dataset was fetched again).
 Results are saved every few seconds: a stopped run keeps what it did.
+
+Several datasets are done in turns, one image of each (round robin), so all of them move on at once.
+Downloads and text detection are separate thread pools working at the same time: images are
+downloaded a few ahead of the detectors, so both the network and the CPU are kept busy.
 """
+import os
+import queue
 import time
-from collections import deque
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
 import annotations
@@ -16,68 +23,143 @@ import imgutil
 import settings
 from annotator.detect import INFO, Detector
 
+# One detector doesn't use all the cores on images this small: several, each on a couple of threads, do.
+# On 6 cores / 12 threads: 1 detector 1.3 images/s, 3 detectors × 2 threads 3.0 images/s, more detectors
+# are slower again. Processes instead of threads are no faster: the time is spent in ONNX Runtime, not Python.
+DETECT_THREADS = 2
+DETECT_WORKERS = max(1, (os.cpu_count() or 4) // (2 * DETECT_THREADS))  # os.cpu_count() counts each core twice
 DOWNLOAD_WORKERS = 6
-AHEAD = 12       # images downloaded ahead of the detector: more would only fill the memory
+AHEAD = DOWNLOAD_WORKERS + 2 * DETECT_WORKERS  # images in the works: more would only fill the memory
 SAVE_EVERY = 10  # seconds
+RETRY = frozenset({"temporary", "other"})  # kinds of failed posts tried again (imgutil.error_kind)
 EXTS = (".jpg", ".png", ".webp", ".gif")
 
 
-def run(name: str, redo: bool = False, keep_images: bool = True,
-        status=print, progress=lambda done, total: None) -> dict:
-    """redo: find the text again on posts that already have results.
-    An exception from progress() (e.g. the page went away) stops the run; what was done is saved."""
-    ds = datasets.load(name)
-    folder = datasets.folder(ds.name)
-    entries, cfg = annotations.load(ds.name), settings.load()
-    posts = {annotations.key(p): p for p in ds.posts if annotations.single_image(p)}
-    for k, e in entries.items():  # entries from before "url" was stored
-        if "url" not in e and k in posts:
-            e["url"] = annotations.image_url(e, posts[k])
+class Job:
+    """One dataset of a run: its posts to do, and its annotations."""
 
-    todo = [p for k, p in posts.items() if redo or k not in entries or "error" in entries[k]]
-    done = failed = 0
-    if todo:
-        status("Loading the text detector…")
-        detector = Detector(status)
-        status("Downloading images…")
-        saved_at = time.time()
-        ex = ThreadPoolExecutor(DOWNLOAD_WORKERS)
-        queue, rest = deque(), iter(todo)
-        try:
-            while True:
-                while len(queue) < AHEAD and (p := next(rest, None)):
-                    queue.append((p, ex.submit(_image_bytes, folder, p)))
-                if not queue:
-                    break
-                post, f = queue.popleft()
-                k = annotations.key(post)
+    def __init__(self, name: str, redo: bool, retry: frozenset):
+        ds = datasets.load(name)
+        self.name, self.folder = ds.name, datasets.folder(ds.name)
+        self.entries = annotations.load(ds.name)
+        self.posts = {annotations.key(p): p for p in ds.posts if annotations.single_image(p)}
+        for k, e in self.entries.items():  # entries from before "url" was stored
+            if "url" not in e and k in self.posts:
+                e["url"] = annotations.image_url(e, self.posts[k])
+        self.todo = [p for k, p in self.posts.items() if redo or self._again(self.entries.get(k), p, retry)]
+        self.processed = self.failed = 0
+        self.changed = False
+
+    @staticmethod
+    def _again(entry: dict | None, post: dict, retry: frozenset) -> bool:
+        """Is the post to be processed (again)? A failed one if its kind of error is to be retried."""
+        if not entry or "error" not in entry:
+            return not entry
+        return entry.get("kind", "other") in retry or entry.get("url") != annotations.image_url({}, post)
+
+    def add(self, post: dict, entry: dict) -> None:
+        self.entries[annotations.key(post)] = entry
+        self.processed += 1
+        self.failed += "error" in entry
+        self.changed = True
+
+    def save(self) -> None:
+        annotations.save(self.name, self.entries, INFO)
+        self.changed = False
+
+    def result(self, removed: int) -> dict:
+        return {"processed": self.processed, "failed": self.failed, "removed": removed}
+
+
+def run(names: list[str] | str, redo: bool = False, retry=RETRY, keep_images: bool = True,
+        status=print, progress=lambda done, total: None) -> dict:
+    """Annotate the datasets, in turns. redo: find the text again on posts that already have results.
+    retry: the kinds of errors (imgutil.ERROR_KINDS) of failed posts to try again.
+    An exception from progress() (e.g. the page went away) stops the run; what was done is saved.
+    → {"processed", "failed", "removed": totals, "datasets": {name: the same for that dataset}}"""
+    jobs: dict[str, Job] = {}
+    for name in [names] if isinstance(names, str) else names:
+        status(f"Loading “{name}”…")
+        job = Job(name, redo, frozenset(retry))
+        jobs.setdefault(job.name, job)  # the same dataset named twice is done once
+    cfg = settings.load()
+    todo = round_robin([[(job, p) for p in job.todo] for job in jobs.values()])
+    try:
+        if todo:
+            _annotate(list(jobs.values()), todo, cfg, keep_images, status, progress)
+    finally:
+        removed = {}
+        for job in jobs.values():
+            removed[job.name] = prune_images(job.folder, job.entries, cfg, keep_images, set(job.posts))
+            job.save()
+    per_ds = {name: job.result(removed[name]) for name, job in jobs.items()}
+    return {**{k: sum(r[k] for r in per_ds.values()) for k in ("processed", "failed", "removed")}, "datasets": per_ds}
+
+
+def _annotate(jobs: list[Job], todo: list[tuple[Job, dict]], cfg: dict, keep_images: bool, status, progress) -> None:
+    status("Loading the text detector…")
+    detectors = queue.SimpleQueue()  # one per detection thread
+    for _ in range(DETECT_WORKERS):
+        detectors.put(Detector(status, threads=DETECT_THREADS))
+    status("Downloading images…")
+    download_pool, detect_pool = ThreadPoolExecutor(DOWNLOAD_WORKERS), ThreadPoolExecutor(DETECT_WORKERS)
+    pending = {}  # future → (job, post, image bytes and local path once downloaded)
+    rest, done, saved_at = iter(todo), 0, time.time()
+    try:
+        while True:
+            while len(pending) < AHEAD and (item := next(rest, None)):
+                job, post = item
+                pending[download_pool.submit(_image_bytes, job.folder, post)] = (job, post, None, None)
+            if not pending:
+                break
+            finished, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for f in finished:
+                job, post, data, rel = pending.pop(f)
+                url = annotations.image_url({}, post)
                 try:
-                    data, rel = f.result()
-                    img = imgutil.decode(data)
-                    e = {"url": annotations.image_url({}, post), "w": img.shape[1], "h": img.shape[0], **detector(img)}
-                    if keep_images and not annotations.check(e, cfg)["problem"]:
-                        if not rel:
-                            rel = f"images/{k}{imgutil.extension(data)}"
-                            (folder / "images").mkdir(exist_ok=True)
-                            imgutil.write_bytes(folder / rel, data)
-                        e["image"] = rel
-                    entries[k] = e
+                    if data is None:  # downloaded: on to a detector
+                        data, rel = f.result()
+                        pending[detect_pool.submit(_detect, detectors, data)] = (job, post, data, rel)
+                        continue
+                    entry = {"url": url, **f.result()}
+                    if keep_images and not annotations.check(entry, cfg)["problem"]:
+                        entry["image"] = rel or _keep(job.folder, annotations.key(post), data)
                 except Exception as e:  # a bad download or image: recorded on the post, the run goes on
-                    entries[k] = {"url": annotations.image_url({}, post), "error": f"{type(e).__name__}: {e}"}
-                    failed += 1
+                    entry = {"url": url, "error": f"{type(e).__name__}: {e}", "kind": imgutil.error_kind(e)}
+                job.add(post, entry)
                 done += 1
                 progress(done, len(todo))
-                if time.time() - saved_at > SAVE_EVERY:
-                    annotations.save(ds.name, entries, INFO)
-                    saved_at = time.time()
-        finally:
-            ex.shutdown(wait=False, cancel_futures=True)
-            removed = prune_images(folder, entries, cfg, keep_images, set(posts))
-            annotations.save(ds.name, entries, INFO)
-    else:
-        removed = prune_images(folder, entries, cfg, keep_images, set(posts))
-        annotations.save(ds.name, entries, INFO)
-    return {"processed": done, "failed": failed, "removed": removed}
+            if time.time() - saved_at > SAVE_EVERY:
+                for job in jobs:
+                    if job.changed:
+                        job.save()
+                saved_at = time.time()
+    finally:
+        download_pool.shutdown(wait=False, cancel_futures=True)
+        detect_pool.shutdown(wait=True, cancel_futures=True)  # the images being detected: a second at most
+
+
+def round_robin(lists: list[list]) -> list:
+    """[[a1, a2, a3], [b1], [c1, c2]] → [a1, b1, c1, a2, c2, a3]"""
+    return [lst[i] for i in range(max(map(len, lists), default=0)) for lst in lists if i < len(lst)]
+
+
+def _detect(detectors: queue.SimpleQueue, data: bytes) -> dict:
+    """Image bytes → {"w", "h", "lines", "blocks"}, with a detector no other thread is using."""
+    img = imgutil.decode(data)
+    detector = detectors.get()
+    try:
+        return {"w": img.shape[1], "h": img.shape[0], **detector(img)}
+    finally:
+        detectors.put(detector)
+
+
+def _keep(folder: Path, key: str, data: bytes) -> str:
+    """Save a copy of the image in the dataset; → its path there."""
+    rel = f"images/{key}{imgutil.extension(data)}"
+    (folder / "images").mkdir(exist_ok=True)
+    imgutil.write_bytes(folder / rel, data)
+    return rel
 
 
 def prune_images(folder: Path, entries: dict, cfg: dict, keep_images: bool, post_keys: set = frozenset()) -> int:

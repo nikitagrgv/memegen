@@ -1,13 +1,6 @@
 /* Combinator's own look; the shared parts are in /base.css (webui/static). */
 :root { --page: 1400px; }
 
-.ds-multi { flex: 1 1 auto; }
-.ds-list { display: flex; flex-wrap: wrap; gap: 6px 8px; min-height: 31px; align-items: center; }
-.ds-chip { display: flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 999px; padding: 3px 12px 3px 8px; font-size: 13.5px; color: var(--text); cursor: pointer; background: var(--input); }
-.ds-chip:has(input:checked) { border-color: var(--accent); background: var(--score-bg); }
-.ds-chip small { color: var(--muted); }
-.field .ds-chip input { min-width: 0; padding: 0; margin: 0; }
-
 .work { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
 .panel { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px; min-width: 0; }
 .panel.wide { grid-column: 1 / -1; }

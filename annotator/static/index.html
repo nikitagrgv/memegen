@@ -11,28 +11,40 @@
 <body>
 <header class="topbar">
   <div class="row">
-    <label class="field ds-field">
-      <span>Dataset</span>
-      <select id="ds-select"></select>
-    </label>
+    <div class="field ds-multi">
+      <span title="One run does all the ticked datasets, in turns: an image of each, then the next of each…">Datasets to process</span>
+      <div id="ds-list" class="ds-list"></div>
+    </div>
+  </div>
+
+  <div class="row">
     <button id="run" type="button" class="primary big" disabled
-            title="Download the images of the posts with exactly one image and find the text blocks on them">Process</button>
-    <label class="check" title="Find the text again on posts that already have results">
+            title="Download the images of the ticked datasets' posts with exactly one image and find the text blocks on them">Process</button>
+    <label class="check" title="Find the text again on posts that already have results, failed ones included">
       <input type="checkbox" id="redo"> redo processed posts
     </label>
     <label class="check" title="Keep the images of usable posts in data/&lt;dataset&gt;/images/. Without it, nothing is saved (and copies kept before are deleted): the pages and the combinator take the images from VK">
       <input type="checkbox" id="keep-images" checked> keep images on disk
     </label>
+    <span id="retry" class="check retry" title="Posts whose image failed are tried again only for the errors ticked here (and when their image address changed: the dataset was fetched again)">retry failed:</span>
     <div id="status" class="status" hidden>
       <div class="bar" id="bar"><div id="bar-fill"></div></div>
       <span id="status-text"></span>
     </div>
   </div>
 
+  <div class="row">
+    <label class="field ds-field">
+      <span>Dataset to show</span>
+      <select id="ds-select"></select>
+    </label>
+  </div>
+
   <div id="view-row" class="row controls" hidden>
     <label>Show <select id="show">
       <option value="usable">usable posts</option>
       <option value="problem">not usable</option>
+      <optgroup id="show-why" label="not usable, because of"></optgroup>
       <option value="all">all processed</option>
       <option value="todo">not processed</option>
     </select></label>
@@ -40,11 +52,14 @@
       <option value="likes">most liked</option>
       <option value="date">newest</option>
       <option value="blocks">most text blocks</option>
+      <option value="area">largest text area</option>
     </select></label>
     <label class="check" title="Also draw the text lines the blocks are made of"><input type="checkbox" id="show-lines"> lines</label>
     <button id="settings-toggle" type="button" class="ghost" aria-expanded="false">⚙ Validation</button>
     <span id="summary" class="muted"></span>
   </div>
+
+  <div id="reasons" class="row reasons" hidden></div>
 
   <form id="settings" class="row controls" hidden>
     <span id="settings-fields" class="settings-fields"></span>

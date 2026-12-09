@@ -7,7 +7,7 @@ import annotations
 import datasets
 import settings
 
-CFG = settings.defaults()  # max 4 blocks, 2 letters, score 0.5, watermark 1%
+CFG = settings.defaults()  # max 4 blocks, 2 letters, score 0.5, watermark 1%, text area 50%
 
 
 def photo(n=1):
@@ -34,6 +34,16 @@ class SingleImage(unittest.TestCase):
                      [photo(), {"t": "doc", "thumb": "https://x/gif.jpg"}], [{"t": "video", "thumb": "https://x/v"}]):
             with self.subTest(atts=atts):
                 self.assertIsNone(annotations.single_image({"atts": atts}))
+
+    def test_why_not_single(self):
+        for atts, why in (([photo()], None), ([], "no_image"), ([{"t": "link", "url": "https://x"}], "no_image"),
+                          ([{"t": "photo"}], "no_image"), ([photo(1), photo(2)], "several"),
+                          ([photo(), {"t": "video", "thumb": "https://x/v.jpg"}], "several"),
+                          ([{"t": "video", "thumb": "https://x/v"}], "video"), ([{"t": "album"}], "album"),
+                          ([{"t": "doc", "thumb": "https://x/gif.jpg"}], "gif")):
+            with self.subTest(atts=atts):
+                self.assertEqual(annotations.why_not_single({"atts": atts}), why)
+                self.assertEqual(annotations.single_image({"atts": atts}) is not None, why is None)
 
     def test_repost_counts_with_the_original_post(self):
         self.assertIsNotNone(annotations.single_image({"atts": [], "repost": {"atts": [photo()]}}))
@@ -80,12 +90,43 @@ class Check(unittest.TestCase):
                   block([245, 170, 279, 179], "rispvachr", score=0.69), w=280, h=180)
         self.assertEqual(annotations.check(e, CFG)["kinds"], ["text", "text", "watermark"])
 
+    def test_text_covering_too_much_of_the_image_is_not_usable(self):
+        half = block([0, 0, 1000, 500])
+        c = annotations.check(entry(half), CFG)
+        self.assertEqual((c["text_area"], c["problem"]), (50.0, None), "exactly the max is fine")
+        c = annotations.check(entry(half, block([0, 500, 1000, 502])), CFG)
+        self.assertEqual((c["text_area"], c["problem"]), (50.2, "text covers 51% of the image, max 50%"))
+        self.assertIsNone(annotations.check(entry(block([0, 0, 1000, 700])), {**CFG, "max_text_area": 70})["problem"])
+
+    def test_text_area_counts_only_text_blocks_and_overlaps_once(self):
+        c = annotations.check(entry(
+            block([0, 0, 600, 600]),
+            block([300, 300, 900, 900]),       # overlaps the first one by 300 × 300
+            block([0, 900, 1000, 1000], ""),   # junk: not counted
+        ), CFG)
+        self.assertEqual(c["kinds"], ["text", "text", "junk"])
+        self.assertEqual(c["text_area"], 63.0)  # 36% + 36% - 9%
+
+    def test_covered_area(self):
+        self.assertEqual(annotations.covered_area([]), 0)
+        self.assertEqual(annotations.covered_area([[0, 0, 10, 10], [0, 0, 10, 10]]), 100)
+        self.assertEqual(annotations.covered_area([[0, 0, 10, 10], [20, 20, 30, 25], [5, 5, 15, 15]]), 100 + 50 + 75)
+
     def test_no_text(self):
         self.assertEqual(annotations.check(entry(block([0, 0, 999, 999], "")), CFG)["problem"], "no text")
         self.assertEqual(annotations.check(entry(), CFG)["problem"], "no text")
 
     def test_failed_download(self):
-        self.assertEqual(annotations.check({"error": "URLError: timed out"}, CFG)["problem"], "failed: URLError: timed out")
+        c = annotations.check({"error": "HTTPError: HTTP Error 404: Not Found", "kind": "not_found"}, CFG)
+        self.assertEqual((c["reason"], c["problem"]), ("not_found", "failed: HTTPError: HTTP Error 404: Not Found"))
+        self.assertEqual(annotations.check({"error": "URLError: timed out"}, CFG)["reason"], "other", "no kind stored")
+
+    def test_reasons(self):
+        reason = lambda *blocks: annotations.check(entry(*blocks), CFG)["reason"]
+        self.assertEqual(reason(), "no_text")
+        self.assertEqual(reason(*[block([100, 100 + 150 * i, 300, 150 + 150 * i]) for i in range(5)]), "blocks")
+        self.assertEqual(reason(block([0, 0, 1000, 600])), "area")
+        self.assertIsNone(reason(block([0, 0, 1000, 100])))
 
 
 class Settings(unittest.TestCase):

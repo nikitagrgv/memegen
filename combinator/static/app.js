@@ -288,14 +288,11 @@ function showEmpty(text) {
 }
 
 function renderDatasetList(list) {
-  $('ds-list').innerHTML = list.length ? list.map(d =>
-    `<label class="ds-chip" title="${esc(datasetLabel(d))}"><input type="checkbox" value="${esc(d.name)}"` +
-    `${state.selected.includes(d.name) ? ' checked' : ''}> ${esc(d.name)} <small>${fmtInt(d.post_count)}</small></label>`).join('')
-    : '<span class="muted">No datasets yet: fetch one in the collector.</span>';
+  $('ds-list').innerHTML = datasetChips(list, state.selected);
 }
 
 $('ds-list').addEventListener('change', () => {
-  state.selected = [...$('ds-list').querySelectorAll('input:checked')].map(i => i.value);
+  state.selected = checkedValues($('ds-list'));
   loadPool();
 });
 

@@ -1,6 +1,8 @@
 """The annotator's run (annotator/process.py) with a fake detector and fake downloads: which images
-are kept on disk, and that posts found not usable aren't downloaded again."""
+are kept on disk, that posts found not usable aren't downloaded again, several datasets in turns,
+detection in parallel."""
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -12,6 +14,7 @@ import datasets
 import imgutil
 import settings
 from annotator import process
+from tests.test_imgutil import http_error
 
 USABLE_W, INVALID_W = 100, 200  # the fake detector finds text only on 100 px wide images
 
@@ -26,7 +29,7 @@ def post(i: int, width: int) -> dict:
 
 
 class FakeDetector:
-    def __init__(self, status=None):
+    def __init__(self, status=None, threads=None):
         pass
 
     def __call__(self, img):
@@ -40,7 +43,8 @@ class Run(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.patches = [(datasets, "DATA_DIR", Path(self.tmp.name)), (settings, "FILE", Path(self.tmp.name) / "s.json"),
-                        (process, "Detector", FakeDetector), (imgutil, "download", self.download)]
+                        (process, "Detector", FakeDetector), (imgutil, "download", self.download),
+                        (process, "DETECT_WORKERS", process.DETECT_WORKERS), (process, "AHEAD", process.AHEAD)]
         self.saved = [(obj, attr, getattr(obj, attr)) for obj, attr, _ in self.patches]
         for obj, attr, value in self.patches:
             setattr(obj, attr, value)
@@ -63,7 +67,8 @@ class Run(unittest.TestCase):
 
     def test_only_usable_images_are_kept_and_invalid_posts_are_skipped_next_time(self):
         result = process.run("ds", status=lambda t: None)
-        self.assertEqual(result, {"processed": 3, "failed": 0, "removed": 0})
+        totals = {"processed": 3, "failed": 0, "removed": 0}
+        self.assertEqual(result, {**totals, "datasets": {"ds": totals}})
         self.assertEqual(self.images(), ["-1_1.jpg", "-1_3.jpg"])
         entries = annotations.load("ds")
         self.assertEqual(sorted(entries), ["-1_1", "-1_2", "-1_3"])
@@ -99,14 +104,15 @@ class Run(unittest.TestCase):
 
     def test_downloads_stay_a_few_images_ahead_of_the_detector(self):
         datasets.save("big", {}, [post(i, USABLE_W) for i in range(60)])
-        ahead, test = [], self
+        ahead, test, lock = [], self, threading.Lock()
 
         class Counting(FakeDetector):
             calls = 0
 
             def __call__(self, img):
-                Counting.calls += 1
-                ahead.append(len(test.downloads) - Counting.calls)
+                with lock:
+                    Counting.calls += 1
+                    ahead.append(len(test.downloads) - Counting.calls)
                 return super().__call__(img)
 
         process.Detector = Counting
@@ -127,6 +133,80 @@ class Run(unittest.TestCase):
         process.run("ds", status=lambda t: None)
         self.assertNotIn("https://vk/100/3.jpg", self.downloads, "not downloaded again")
         self.assertEqual(annotations.load("ds")["-1_3"]["image"], "images/-1_3.jpg")
+
+    def test_several_datasets_in_turns(self):
+        datasets.save("other", {}, [post(i, USABLE_W) for i in range(10, 14)])
+        process.DETECT_WORKERS, process.AHEAD = 1, 1  # one image at a time: downloads in the order of the run
+        result = process.run(["ds", "OTHER", "ds"], status=lambda t: None)
+        self.assertEqual([u.split("/")[-1] for u in self.downloads],
+                         ["1.jpg", "10.jpg", "2.jpg", "11.jpg", "3.jpg", "12.jpg", "13.jpg"])
+        self.assertEqual((result["processed"], list(result["datasets"])), (7, ["ds", "other"]))
+        self.assertEqual(result["datasets"]["other"], {"processed": 4, "failed": 0, "removed": 0})
+        self.assertEqual(sorted(annotations.load("ds")), ["-1_1", "-1_2", "-1_3"])
+        self.assertEqual(len(annotations.load("other")), 4)
+        self.assertEqual(len(list((datasets.folder("other") / "images").iterdir())), 4)
+
+    def test_detection_runs_in_parallel(self):
+        datasets.save("big", {}, [post(i, USABLE_W) for i in range(8)])
+        process.DETECT_WORKERS = 2
+        both = threading.Barrier(2, timeout=5)  # breaks unless two images are detected at the same time
+        made = []
+
+        class Parallel(FakeDetector):
+            def __init__(self, status=None, threads=None):
+                made.append(threads)
+
+            def __call__(self, img):
+                both.wait()
+                return super().__call__(img)
+
+        process.Detector = Parallel
+        self.assertEqual(process.run("big", status=lambda t: None)["failed"], 0)
+        self.assertEqual(made, [process.DETECT_THREADS] * 2, "a detector for each thread")
+
+    def test_round_robin(self):
+        self.assertEqual(process.round_robin([[1, 2, 3], [], ["a"], ["x", "y"]]), [1, "a", "x", 2, "y", 3])
+        self.assertEqual(process.round_robin([]), [])
+
+    def test_404_is_not_retried_unless_asked(self):
+        real, self.missing = self.download, True
+
+        def download(url):
+            if "/3." in url and self.missing:
+                self.downloads.append(url)
+                raise http_error(404, url)
+            return real(url)
+
+        imgutil.download = download
+        self.assertEqual(process.run("ds", status=lambda t: None)["failed"], 1)
+        self.assertEqual(annotations.load("ds")["-1_3"]["kind"], "not_found")
+        self.assertEqual(annotations.check(annotations.load("ds")["-1_3"], settings.load())["reason"], "not_found")
+        self.assertEqual(process.run("ds", status=lambda t: None)["processed"], 0, "a 404 isn't retried by default")
+        self.assertEqual(process.run("ds", retry={"temporary"}, status=lambda t: None)["processed"], 0)
+        self.assertEqual(len(self.downloads), 3)
+
+        self.missing = False
+        self.assertEqual(process.run("ds", retry={"not_found"}, status=lambda t: None),
+                         {"processed": 1, "failed": 0, "removed": 0, "datasets": {"ds": {"processed": 1, "failed": 0, "removed": 0}}})
+        self.assertIn("image", annotations.load("ds")["-1_3"])
+
+    def test_failed_post_is_retried_when_its_image_address_changes(self):
+        imgutil.download = lambda url: (_ for _ in ()).throw(http_error(404, url))
+        process.run("ds", status=lambda t: None)
+        imgutil.download = self.download
+        self.assertEqual(process.run("ds", status=lambda t: None)["processed"], 0)
+        refetched = datasets.load("ds").posts
+        refetched[0]["atts"][0]["full"] = f"https://vk/{USABLE_W}/1-new.jpg"  # the dataset fetched again
+        datasets.save("ds", {}, refetched)
+        self.assertEqual(process.run("ds", status=lambda t: None)["processed"], 1)
+        self.assertEqual(self.downloads, [f"https://vk/{USABLE_W}/1-new.jpg"])
+
+    def test_temporary_errors_are_retried_only_if_asked(self):
+        imgutil.download = lambda url: (_ for _ in ()).throw(TimeoutError("timed out"))
+        process.run("ds", status=lambda t: None)
+        self.assertEqual({e["kind"] for e in annotations.load("ds").values()}, {"temporary"})
+        self.assertEqual(process.run("ds", retry=set(), status=lambda t: None)["processed"], 0)
+        self.assertEqual(process.run("ds", status=lambda t: None)["processed"], 3, "retried by default")
 
     def test_failed_download_is_retried(self):
         real = self.download

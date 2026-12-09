@@ -78,6 +78,17 @@ function fillDatasetSelect(sel, list, current, empty = 'no datasets yet: fetch o
   sel.value = current || '';
 }
 
+// Several datasets to pick: a checkbox chip for each (put into a .ds-list); selected: names that are ticked.
+// The ticked ones: checkedValues(container).
+function datasetChips(list, selected) {
+  return list.length ? list.map(d =>
+    `<label class="ds-chip" title="${esc(datasetLabel(d))}"><input type="checkbox" value="${esc(d.name)}"` +
+    `${selected.includes(d.name) ? ' checked' : ''}> ${esc(d.name)} <small>${fmtInt(d.post_count)}</small></label>`).join('')
+    : '<span class="muted">No datasets yet: fetch one in the collector.</span>';
+}
+// Values of the ticked checkboxes inside el.
+const checkedValues = el => [...el.querySelectorAll('input:checked')].map(i => i.value);
+
 // ---------------------------------------------------------------- status line & progress bar
 
 const statusHooks = [];   // called after every status change

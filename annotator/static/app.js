@@ -1,17 +1,19 @@
 'use strict';
-// Annotator page: process a dataset (images → text blocks) and look at what was found.
+// Annotator page: process datasets (images → text blocks) and look at what was found.
 
 const PREFS_KEY = 'memebot.annotator.prefs';
 const BATCH = 24;   // cards rendered per infinite-scroll step
 
 const state = {
-  name: '', posts: [], postCount: 0, spec: null,
+  name: '', posts: [], postCount: 0, skipped: {}, spec: null,
+  toProcess: [],   // names of the datasets ticked for processing
   shown: [], rendered: 0, show: 'usable', sort: 'likes', lines: false,
 };
 
 // ---------------------------------------------------------------- what a post shows
 
 const nTexts = p => p.check ? p.check.texts.length : -1;
+const textArea = p => p.check ? p.check.text_area : -1;
 const FILTERS = {
   usable: p => p.ann && !p.check.problem,
   problem: p => p.ann && !!p.check.problem,
@@ -22,14 +24,40 @@ const SORTS = {
   likes: (a, b) => (b.likes ?? 0) - (a.likes ?? 0),
   date: (a, b) => b.date - a.date,
   blocks: (a, b) => nTexts(b) - nTexts(a) || (b.likes ?? 0) - (a.likes ?? 0),
+  area: (a, b) => textArea(b) - textArea(a) || (b.likes ?? 0) - (a.likes ?? 0),
 };
+const filterFor = show => show.startsWith('why:') ? p => p.check?.reason === show.slice(4) : FILTERS[show];
 const KIND_LABEL = { junk: 'junk', watermark: 'wm' };
+
+// Why posts aren't used (codes from annotations.py). Posts without exactly one image aren't processed;
+// the others are processed and found not usable.
+const NOT_SINGLE = {
+  several: 'several images or videos', video: 'a video', album: 'an album', gif: 'a GIF or document', no_image: 'no image',
+};
+const NOT_USABLE = {
+  no_text: 'no text', blocks: 'too many text blocks', area: 'too much text',
+  // failed to get the image, by the kind of error (imgutil.error_kind)
+  not_found: 'image not found (404)', refused: 'image refused (403 etc.)', not_image: 'broken image',
+  temporary: 'download failed (timeout, network)', other: 'failed (other error)',
+};
+// Kinds of errors the "retry failed" picker offers; ticked by default: those that pass with time.
+const RETRY = { temporary: 'timeouts, network', other: 'other errors', not_found: '404', refused: '403 etc.', not_image: 'broken images' };
+const RETRY_DEFAULT = ['temporary', 'other'];
+
+function renderRetry(ticked) {
+  $('retry').querySelectorAll('label').forEach(l => l.remove());
+  $('retry').insertAdjacentHTML('beforeend', Object.entries(RETRY).map(([k, label]) =>
+    `<label title="${esc(NOT_USABLE[k])}"><input type="checkbox" value="${k}"${ticked.includes(k) ? ' checked' : ''}> ${esc(label)}</label>`).join(''));
+}
+const retryKinds = () => checkedValues($('retry'));
+$('retry').addEventListener('change', savePrefs);
 
 function badge(p) {
   if (!p.ann) return '<span class="badge none">not processed</span>';
-  if (p.ann.error) return '<span class="badge bad">failed</span>';
+  if (p.ann.error) return `<span class="badge bad">${esc(NOT_USABLE[p.check.reason] || 'failed')}</span>`;
   if (p.check.problem) return `<span class="badge bad">${esc(p.check.problem)}</span>`;
-  return `<span class="badge">${plural(nTexts(p), 'text block')}</span>`;
+  return `<span class="badge" title="The text blocks cover ${p.check.text_area}% of the image">` +
+         `${plural(nTexts(p), 'text block')} · ${Math.ceil(p.check.text_area)}%</span>`;
 }
 
 // Labels of a post's blocks: text blocks are numbered 1, 2, …; the others say what they are.
@@ -69,8 +97,32 @@ function card(p) {
 
 // ---------------------------------------------------------------- list
 
+// "Not used: …" with how many posts each reason takes out; those of processed posts filter the cards.
+function renderReasons() {
+  const why = { ...state.skipped };
+  for (const p of state.posts) if (p.check?.reason) why[p.check.reason] = (why[p.check.reason] || 0) + 1;
+  const total = Object.values(why).reduce((a, b) => a + b, 0);
+  const item = (code, label) => !why[code] ? ''
+    : code in NOT_SINGLE ? `<span class="reason" title="Not processed: only posts with exactly one image are">${esc(label)} <b>${fmtInt(why[code])}</b></span>`
+    : `<button type="button" class="reason ghost" data-why="${code}" title="Show these posts">${esc(label)} <b>${fmtInt(why[code])}</b></button>`;
+  $('reasons').innerHTML = !total ? '' : `<span>Not used: ${plural(total, 'post')} of ${fmtInt(state.postCount)} —</span>` +
+    Object.entries(NOT_SINGLE).map(([k, l]) => item(k, l)).join('') + Object.entries(NOT_USABLE).map(([k, l]) => item(k, l)).join('');
+  $('show-why').innerHTML = Object.entries(NOT_USABLE).map(([k, l]) =>
+    `<option value="why:${k}">${esc(l)} (${fmtInt(why[k] || 0)})</option>`).join('');
+  $('show').value = state.show;
+}
+
+$('reasons').addEventListener('click', e => {
+  const b = e.target.closest('[data-why]');
+  if (!b) return;
+  state.show = `why:${b.dataset.why}`;
+  $('show').value = state.show;
+  savePrefs();
+  render();
+});
+
 function render() {
-  state.shown = state.posts.filter(FILTERS[state.show]).sort(SORTS[state.sort]);
+  state.shown = state.posts.filter(filterFor(state.show)).sort(SORTS[state.sort]);
   state.rendered = 0;
   $('cards').innerHTML = '';
   const done = state.posts.filter(p => p.ann).length, usable = state.posts.filter(FILTERS.usable).length;
@@ -120,7 +172,16 @@ async function refreshDatasets() {
     showStatus(`Couldn't list the datasets: ${err.message}`, { error: true });
   }
   fillDatasetSelect($('ds-select'), datasets, state.name);
+  state.toProcess = state.toProcess.filter(n => datasets.some(d => d.name === n));
+  $('ds-list').innerHTML = datasetChips(datasets, state.toProcess);
+  $('run').disabled = !state.toProcess.length;
 }
+
+$('ds-list').addEventListener('change', () => {
+  state.toProcess = checkedValues($('ds-list'));
+  $('run').disabled = !state.toProcess.length;
+  savePrefs();
+});
 
 let loadReq = 0;
 async function loadDataset(name, { quiet = false } = {}) {
@@ -129,10 +190,10 @@ async function loadDataset(name, { quiet = false } = {}) {
   try {
     const r = await api(`/api/annotations?name=${encodeURIComponent(name)}`);
     if (my !== loadReq) return;
-    Object.assign(state, { name: r.meta.name, posts: r.posts, postCount: r.post_count });
+    Object.assign(state, { name: r.meta.name, posts: r.posts, postCount: r.post_count, skipped: r.skipped || {} });
     $('ds-select').value = state.name;
-    $('run').disabled = false;
-    $('view-row').hidden = false;
+    $('view-row').hidden = $('reasons').hidden = false;
+    renderReasons();
     render();
     savePrefs();
     if (!quiet) showStatus(`Loaded “${state.name}”`, { fade: true });
@@ -145,10 +206,10 @@ function clearDataset() {
   loadReq++;
   Object.assign(state, { name: '', posts: [], shown: [] });
   $('cards').innerHTML = '';
-  $('run').disabled = true;
-  $('view-row').hidden = true;
+  $('view-row').hidden = $('reasons').hidden = true;
   $('empty').hidden = false;
-  $('empty').textContent = 'Choose a dataset. Process downloads the images of its posts that have exactly one image, and finds the text blocks on them.';
+  $('empty').textContent = 'Choose a dataset to show. Process downloads the images of the ticked datasets\' posts ' +
+    'that have exactly one image, and finds the text blocks on them.';
   savePrefs();
 }
 
@@ -160,12 +221,14 @@ let aborter = null;
 function setRunning(on) {
   $('run').textContent = on ? 'Stop' : 'Process';
   $('run').classList.toggle('stop', on);
-  $('ds-select').disabled = on;
+  for (const input of $('ds-list').querySelectorAll('input')) input.disabled = on;
+  for (const input of $('retry').querySelectorAll('input')) input.disabled = on;
 }
 
 $('run').addEventListener('click', async () => {
   if (aborter) { aborter.abort(); return; }   // the button doubles as Stop
   aborter = new AbortController();
+  const names = [...state.toProcess];
   setRunning(true);
   startProgress();
   showStatus('Starting…', { progress: 'busy' });
@@ -173,7 +236,7 @@ $('run').addEventListener('click', async () => {
   try {
     const res = await fetch('/api/process', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: state.name, redo: $('redo').checked, keep_images: $('keep-images').checked }),
+      body: JSON.stringify({ names, redo: $('redo').checked, retry: retryKinds(), keep_images: $('keep-images').checked }),
       signal: aborter.signal,
     });
     if (!res.ok) throw new Error(`server returned ${res.status}`);
@@ -190,12 +253,14 @@ $('run').addEventListener('click', async () => {
     aborter = null;
     setRunning(false);
   }
-  await loadDataset(state.name, { quiet: true });
+  if (names.includes(state.name)) await loadDataset(state.name, { quiet: true });
   if (result) {
     const removed = result.removed ? ` · ${plural(result.removed, 'image')} removed from disk` : '';
+    const where = names.length > 1 ? ` in ${names.length} datasets` : '';
     showStatus((result.processed
-      ? `Processed ${plural(result.processed, 'image')}${result.failed ? `, ${fmtInt(result.failed)} failed (see “not usable”)` : ''}`
-      : 'Nothing to do: every single-image post is processed. Tick “redo” to find the text again.') + removed, { fade: true });
+      ? `Processed ${plural(result.processed, 'image')}${where}${result.failed ? `, ${fmtInt(result.failed)} failed (see “not usable”)` : ''}`
+      : 'Nothing to do: every single-image post is processed. Tick “redo” to find the text again, ' +
+        'or more kinds of errors to retry.') + removed, { fade: true });
   }
 });
 
@@ -204,7 +269,7 @@ $('run').addEventListener('click', async () => {
 function renderSettings(values) {
   $('settings-fields').innerHTML = Object.entries(state.spec).map(([k, s]) =>
     `<label title="${esc(s.help)}">${esc(s.label)} <input type="number" id="s-${k}" min="${s.min}" max="${s.max}" ` +
-    `step="${Number.isInteger(s.default) ? 1 : 0.05}" value="${values[k]}" required></label>`).join('');
+    `step="${s.integer ? 1 : 'any'}" value="${values[k]}" required></label>`).join('');
 }
 
 $('settings-toggle').addEventListener('click', () => {
@@ -235,7 +300,8 @@ $('settings').addEventListener('submit', async e => {
 function savePrefs() {
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify({
-      name: state.name, show: state.show, sort: state.sort, lines: state.lines, keepImages: $('keep-images').checked,
+      name: state.name, process: state.toProcess, retry: retryKinds(), show: state.show, sort: state.sort, lines: state.lines,
+      keepImages: $('keep-images').checked,
     }));
   } catch { /* storage unavailable: prefs are optional */ }
 }
@@ -243,13 +309,16 @@ function savePrefs() {
 (async function init() {
   let prefs = {};
   try { prefs = JSON.parse(localStorage.getItem(PREFS_KEY)) || {}; } catch { /* no prefs */ }
-  if (FILTERS[prefs.show]) state.show = prefs.show;
+  const why = /^why:(\w+)$/.exec(prefs.show)?.[1];
+  if (FILTERS[prefs.show] || NOT_USABLE[why]) state.show = prefs.show;
   if (SORTS[prefs.sort]) state.sort = prefs.sort;
   state.lines = !!prefs.lines;
-  $('show').value = state.show;
+  renderReasons();   // the show options for each reason
   $('sort').value = state.sort;
   $('show-lines').checked = state.lines;
   $('keep-images').checked = prefs.keepImages !== false;
+  state.toProcess = Array.isArray(prefs.process) ? prefs.process : prefs.name ? [prefs.name] : [];
+  renderRetry(Array.isArray(prefs.retry) ? prefs.retry : RETRY_DEFAULT);
   $('keep-images').addEventListener('change', savePrefs);
   clearDataset();
   const untouched = loadReq;   // changes if the user picks a dataset before the list arrives
