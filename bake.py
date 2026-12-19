@@ -11,8 +11,9 @@ this file: no datasets, no annotations, no settings.
                              [(img, e, j) for img, e, (_, j) in zip(donor_imgs, entries[1:], donors)])
 
 A post is baked when it passes the annotator's validation (settings.py, annotations.check()) and the
-bake options (OPTIONS). Only its text blocks are kept, without watermarks (watermark.py), numbered 0.. top
-to bottom as in the annotations: every block of a baked post is one to replace, and one to give away.
+bake options (OPTIONS). Only its text blocks are kept, without watermarks (watermark.py) and too small or too
+big ones, numbered 0.. top to bottom as in the annotations: every block of a baked post is one to replace,
+and one to give away.
 
 Files: baked/<key>.bake. The key is a hash of the datasets' source files (annotations.json, posts.json),
 the options, the validation settings and FORMAT: baking the same input again finds the file instead.
@@ -79,6 +80,12 @@ OPTIONS = {
     "skip_watermarks": (True, None, None, "Skip watermarks",
                         "Text blocks with a group's or an author's name (now: any with an @) are neither replaced nor used "
                         "as donors, and aren't counted by the limits below. A post with no other text is left out"),
+    "min_area": (0.5, 0.0, 100.0, "Min block area, %",
+                 "Text blocks that cover less of the image than this are neither replaced nor used as donors, and aren't "
+                 "counted by the limits below: usually noise. A post with no other text is left out"),
+    "max_area": (100.0, 0.0, 100.0, "Max block area, %",
+                 "Text blocks that cover more of the image than this are neither replaced nor used as donors, and aren't "
+                 "counted by the limits below. A post with no other text is left out. 100: no limit"),
     "min_chars": (3, 0, 10_000, "Min characters",
                   "A post is left out if one of its text blocks has fewer characters than this (spaces not counted)"),
     "max_chars": (120, 1, 10_000, "Max characters",
@@ -93,13 +100,17 @@ OPTIONS = {
               "Also store the blocks' text and the posts' date and likes: a bigger file, for the combinator's pages"),
 }
 
+# Options that didn't exist at first, at the values that filter nothing: what older bakes were made with. They
+# aren't part of the key at these values, so those bakes are still found.
+ADDED_LATER = {"skip_watermarks": False, "min_area": 0.0, "max_area": 100.0}
+
 _SPACE = re.compile(r"\s+")
 _NOT_ALNUM = re.compile(r"[\W_]+")
 
 
 def options_spec() -> dict:
     """OPTIONS for the apps' pages (optionFields() in base.js)."""
-    return {k: {"default": d, "min": lo, "max": hi, "label": label, "help": hlp}
+    return {k: {"default": d, "min": lo, "max": hi, "label": label, "help": hlp, "integer": isinstance(d, int)}
             for k, (d, lo, hi, label, hlp) in OPTIONS.items()}
 
 
@@ -115,12 +126,14 @@ def check_options(values: dict | None) -> dict:
                 raise ValueError(f"{label} must be on or off")
             out[k] = v
             continue
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or not float(v).is_integer():
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise ValueError(f"{label} must be a number")
+        if isinstance(default, int) and not float(v).is_integer():
             raise ValueError(f"{label} must be a whole number")
         if not lo <= v <= hi:
             raise ValueError(f"{label} must be from {lo} to {hi}")
-        out[k] = int(v)
-    for lo, hi in (("min_chars", "max_chars"), ("min_blocks", "max_blocks")):
+        out[k] = type(default)(v)
+    for lo, hi in (("min_area", "max_area"), ("min_chars", "max_chars"), ("min_blocks", "max_blocks")):
         if out[lo] > out[hi]:
             raise ValueError(f"{OPTIONS[lo][3]} is more than {OPTIONS[hi][3].lower()}")
     return out
@@ -168,8 +181,9 @@ def sources(names: list[str]) -> dict:
 def cache_key(names: list[str], options: dict, cfg: dict) -> str:
     """The key of a bake of these datasets (check_names()) with these options (check_options()) and
     validation settings, as the files are now."""
-    parts = {"format": FORMAT, "sources": sources(names), "options": options, "settings": cfg}
-    if options.get("skip_watermarks"):  # not in bakes made before there was this option
+    used = {k: v for k, v in options.items() if k not in ADDED_LATER or v != ADDED_LATER[k]}
+    parts = {"format": FORMAT, "sources": sources(names), "options": used, "settings": cfg}
+    if options.get("skip_watermarks"):
         parts["watermark"] = watermark.VERSION
     blob = json.dumps(parts, sort_keys=True)
     return hashlib.sha256(blob.encode()).hexdigest()[:16]
@@ -201,7 +215,7 @@ def bake(names, options: dict | None = None, status=None) -> dict:
                 return {**info(path), "cached": True}
             except ValueError:
                 pass  # a broken file: baked again
-        posts, metas, skipped, usable = [], [], dict.fromkeys(("watermarks", "blocks", "chars", "duplicates", "unfit"), 0), 0
+        posts, metas, skipped, usable = [], [], dict.fromkeys(("watermarks", "area", "blocks", "chars", "duplicates", "unfit"), 0), 0
         for n, name in enumerate(names):
             if status:
                 status(f"Reading {name} ({n + 1}/{len(names)})…")
@@ -242,6 +256,9 @@ def _post(ds: int, p: dict, e: dict, texts: list[int], options: dict) -> tuple[s
         texts = [i for i in texts if not watermark.is_watermark(e["blocks"][i], e)]
         if not texts:
             return "watermarks", None
+    texts = [i for i in texts if options["min_area"] <= _area(e["blocks"][i], e) <= options["max_area"]]
+    if not texts:
+        return "area", None
     if not options["min_blocks"] <= len(texts) <= options["max_blocks"]:
         return "blocks", None
     blocks = [e["blocks"][i] for i in texts]
@@ -269,6 +286,12 @@ def _post(ds: int, p: dict, e: dict, texts: list[int], options: dict) -> tuple[s
     return None, {"dataset": ds, "record": bytes(rec), "likes": p.get("likes") or 0,
                   "sizes": [(b["box"][2] - b["box"][0], b["box"][3] - b["box"][1]) for b in blocks],
                   "text": text if len(text) - text.count("|") >= DUP_MIN else None}
+
+
+def _area(block: dict, e: dict) -> float:
+    """How much of the image the block covers, %."""
+    x0, y0, x1, y1 = block["box"]
+    return (x1 - x0) * (y1 - y0) / (e["w"] * e["h"]) * 100
 
 
 def _dedupe(posts: list[dict]) -> list[dict]:
@@ -322,6 +345,7 @@ def info(path: Path) -> dict:
     path = Path(path)
     with open(path, "rb") as f:
         head, meta = _read_head(f)
+    meta["options"] = {**ADDED_LATER, **meta["options"]}
     return {**meta, "key": path.stem, "file": path.name, "path": str(path), "size": path.stat().st_size,
             "posts": head[3], "blocks": head[4], "debug": bool(head[2] & DEBUG)}
 

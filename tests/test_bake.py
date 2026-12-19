@@ -160,7 +160,7 @@ class Options(Base):
         ])
         info = bake.bake(["ds"], {"min_chars": 3, "max_chars": 120, "max_blocks": 2})
         self.assertEqual((info["posts"], info["usable"]), (2, 5))
-        self.assertEqual(info["skipped"], {"watermarks": 0, "blocks": 1, "chars": 2, "duplicates": 0, "unfit": 0})
+        self.assertEqual(info["skipped"], {"watermarks": 0, "area": 0, "blocks": 1, "chars": 2, "duplicates": 0, "unfit": 0})
         b = bake.Bake(info["path"])
         self.assertEqual([b.entry(i)["id"] for i in range(len(b))], [1, 3])
 
@@ -177,6 +177,27 @@ class Options(Base):
         self.assertEqual(es[0]["blocks"][0]["src"], 1, "the block's id in the annotations")
         kept = bake.bake(["ds"], {"skip_watermarks": False})
         self.assertEqual((kept["posts"], kept["blocks"]), (3, 5))
+
+    def test_block_area(self):
+        small = lambda y, x1=151: ([100, y, x1, y + 17], "ETHIGH", None)  # 0.11% of the image
+        big = ([0, 400, 1000, 700], "Большой текст", None)              # 37.5%
+        self.dataset("ds", [(post(1), entry(caption(100, "Первый текст"), small(300), big)),
+                            (post(2), entry(small(300))),  # nothing else: the post is left out
+                            (post(3), entry(caption(100, "Третий текст")))])
+        texts = lambda **o: [[b["text"] for b in e["blocks"]] for e in
+                             bake.Bake(bake.bake(["ds"], {"debug": True, **o})["path"]).entries()]
+        self.assertEqual(texts(), [["Первый текст", "Большой текст"], ["Третий текст"]])
+        self.assertEqual(texts(max_area=30.5, max_blocks=1), [["Первый текст"], ["Третий текст"]], "filtered ones aren't counted")
+        self.assertEqual(len(texts(min_area=0)), 3)
+        self.assertEqual(bake.bake(["ds"])["skipped"]["area"], 1)
+
+    def test_bakes_from_before_an_option_are_still_found(self):
+        self.dataset("ds", [(post(1), entry(caption(100)))])
+        names, cfg = ["ds"], settings.load()
+        new = bake.check_options(bake.ADDED_LATER)
+        old = {k: v for k, v in new.items() if k not in bake.ADDED_LATER}
+        self.assertEqual(bake.cache_key(names, old, cfg), bake.cache_key(names, new, cfg))
+        self.assertNotEqual(bake.cache_key(names, old, cfg), bake.cache_key(names, {**new, "min_area": 0.5}, cfg))
 
     def test_another_watermark_algorithm_is_another_bake(self):
         self.dataset("ds", [(post(1), entry(caption(100)))])
@@ -199,14 +220,15 @@ class Options(Base):
 
     def test_bad_options(self):
         for bad in ({"min_chars": 10, "max_chars": 5}, {"min_blocks": 0}, {"max_chars": 1.5}, {"debug": 1},
-                    {"max_blocks": True}, {"nope": 1}, {"max_chars": float("inf")}):
+                    {"max_blocks": True}, {"nope": 1}, {"min_area": 5, "max_area": 2}, {"min_area": -1}, {"max_area": float("nan")}, {"max_chars": float("inf")}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 bake.check_options(bad)
         self.assertEqual(bake.check_options({"max_chars": 50.0})["max_chars"], 50)
+        self.assertEqual(bake.check_options({"min_area": 1, "max_area": 30.5})["max_area"], 30.5)
 
     def test_unfit_post_is_left_out(self):
         self.dataset("ds", [(post(1), entry(caption(100))), (post(2), entry(caption(100), w=70_000))])
-        info = bake.bake(["ds"])
+        info = bake.bake(["ds"], {"min_area": 0})
         self.assertEqual((info["posts"], info["skipped"]["unfit"]), (1, 1))
 
 
