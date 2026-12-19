@@ -1,4 +1,5 @@
-"""The combinator takes a post's image from disk when it's kept, else from VK."""
+"""The combinator makes memes from a bake: images downloaded (or a kept local copy), the meme and its recipe saved."""
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,49 +7,74 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+import annotations
+import bake
 import datasets
 import imgutil
+import memes
+import settings
 from combinator import app
+from tests.test_bake import caption, entry, post
 
 
-class PostImage(unittest.TestCase):
+class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.old = datasets.DATA_DIR, imgutil.download
-        datasets.DATA_DIR = Path(self.tmp.name)
-        datasets.save("ds", {}, [{"id": 1, "owner_id": -1, "atts": [{"t": "photo", "full": "https://vk/old.jpg"}]}])
-        self.downloads = []
+        root = Path(self.tmp.name)
+        self.old = datasets.DATA_DIR, bake.DIR, settings.FILE, memes.OUTPUT, imgutil.download
+        datasets.DATA_DIR, bake.DIR, settings.FILE, memes.OUTPUT = root / "data", root / "baked", root / "s.json", root / "out"
         imgutil.download = self.download
-        app._cache.clear()
+        self.downloads = []
+        memes._cache.clear()
+        bake._open.clear()
 
     def tearDown(self):
-        datasets.DATA_DIR, imgutil.download = self.old
+        datasets.DATA_DIR, bake.DIR, settings.FILE, memes.OUTPUT, imgutil.download = self.old
         self.tmp.cleanup()
 
     def download(self, url):
         self.downloads.append(url)
-        return cv2.imencode(".png", np.full((60, 80, 3), 200, np.uint8))[1].tobytes()
+        return cv2.imencode(".png", np.full((800, 1000, 3), 200, np.uint8))[1].tobytes()
 
-    def test_local_copy_first(self):
-        (datasets.folder("ds") / "images").mkdir()
-        imgutil.write_bytes(datasets.folder("ds") / "images" / "-1_1.png", self.download("x"))
-        img = app.post_image("ds", "-1_1", {"image": "images/-1_1.png", "url": "https://vk/1.jpg", "w": 80, "h": 60})
-        self.assertEqual(img.shape, (60, 80, 3))
-        self.assertEqual(self.downloads, ["x"], "nothing downloaded")
 
-    def test_downloaded_when_not_kept_and_cached(self):
-        e = {"url": "https://vk/1.jpg", "w": 80, "h": 60}
-        app.post_image("ds", "-1_1", e)
-        app.post_image("ds", "-1_1", e)
+class PostImage(Base):
+    def test_downloaded_and_cached(self):
+        e = {"dataset": "ds", "url": "https://vk/1.jpg", "w": 1000, "h": 800}
+        memes.post_image(e)
+        memes.post_image(e)
         self.assertEqual(self.downloads, ["https://vk/1.jpg"])
 
     def test_scaled_to_the_size_the_boxes_are_for(self):
-        img = app.post_image("ds", "-1_1", {"url": "https://vk/1.jpg", "w": 160, "h": 120})
+        img = memes.post_image({"dataset": "ds", "url": "https://vk/1.jpg", "w": 160, "h": 120})
         self.assertEqual(img.shape, (120, 160, 3))
 
-    def test_old_entry_without_url_uses_the_post(self):
-        app.post_image("ds", "-1_1", {"image": "images/gone.jpg", "w": 80, "h": 60})
-        self.assertEqual(self.downloads, ["https://vk/old.jpg"])
+    def test_local_copy_first(self):
+        datasets.save("ds", {}, [])
+        (datasets.folder("ds") / "images").mkdir()
+        imgutil.write_bytes(datasets.folder("ds") / "images" / "-1_1.png", self.download("x"))
+        img = memes.post_image({"dataset": "ds", "image": "images/-1_1.png", "url": "https://vk/1.jpg", "w": 1000, "h": 800})
+        self.assertEqual(img.shape, (800, 1000, 3))
+        self.assertEqual(self.downloads, ["x"], "nothing downloaded")
+
+
+class Create(Base):
+    def test_meme_and_recipe(self):
+        items = [(post(1), entry(caption(100, "Первый текст"), caption(500, "Второй текст"))),
+                 (post(2), entry(caption(300, "Третий текст"))), (post(3), entry(caption(600, "Четвёртый текст")))]
+        datasets.save("ds", {"owner_id": -1}, [p for p, _ in items])
+        annotations.save("ds", {annotations.key(p): e for p, e in items}, {})
+        key = bake.bake(["ds"])["key"]
+        r = app.create({"bake": key, "base": 0, "blocks": [0, 1], "donors": [{"post": 1, "block": 0}, {"post": 2, "block": 0}]})
+        self.assertTrue((memes.OUTPUT / r["file"]).is_file())
+        recipe = json.loads((memes.OUTPUT / r["file"]).with_suffix(".json").read_text("utf-8"))
+        self.assertEqual(recipe["bake"], key)
+        self.assertEqual(recipe["base"], {"post": 0, "dataset": "ds", "key": "-1_1", "blocks": [0, 1]})
+        self.assertEqual([d["key"] for d in recipe["donors"]], ["-1_2", "-1_3"])
+        self.assertEqual(sorted(self.downloads), ["https://vk/1.jpg", "https://vk/2.jpg", "https://vk/3.jpg"])
+        for bad in ({"base": 5}, {"blocks": [0, 2]}, {"blocks": [0, 0]}, {"donors": [{"post": 1, "block": 0}]}):
+            with self.subTest(bad=bad), self.assertRaises((ValueError, IndexError)):
+                app.create({"bake": key, "base": 0, "blocks": [0, 1],
+                            "donors": [{"post": 1, "block": 0}, {"post": 2, "block": 0}], **bad})
 
 
 if __name__ == "__main__":

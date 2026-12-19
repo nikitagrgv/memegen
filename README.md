@@ -16,15 +16,25 @@ downloaded into `models/` on the annotator's first run.
 ## Apps
 
 Each is a local web page; start it with its `run_*.bat` / `run_*.sh` (or `python -m <app>`), add
-`--port N` or `--no-browser` if needed.
+`--port N` (not for the poster) or `--no-browser` if needed.
 
 | App | Port | What it does |
 |---|---|---|
 | collector  | 8765 | Fetches a group's wall (or a period of it) into a named dataset, and shows its posts |
 | annotator  | 8766 | Downloads the images of posts with exactly one image and finds the text blocks on them, for one or more datasets at a time; shows the boxes and why posts aren't used; validation settings (max text blocks, max text area etc.) |
-| combinator | 8767 | Takes a base post and one text donor per text block of it, from one or more datasets, by hand or 🎲, and creates the meme |
+| combinator | 8767 | Bakes the usable posts of one or more datasets into one file (options: watermarks, characters per text block, text blocks per post, duplicates, debug data); then takes a base post and one text donor per text block of it from that file, by hand or 🎲, and creates the meme. Lists the baked files, to use, download or delete |
+| poster     | 10889 | Makes a series of random memes from the chosen datasets (with the combinator's options) and posts them to the VK community: postponed, one every so often, or right away; optionally with links to the original posts |
 
-The order: collect → annotate → combine.
+The order: collect → annotate → bake & combine, or post. A baked file is all a server needs to make memes: copy it from
+`baked/` and read it with `bake.Bake` (`random_meme()`, `entry()`; see bake.py).
+
+## Posting to the VK community
+
+The poster needs, once: the community's key in `secret/group_key.txt` (which rights: the top of `vk_post.py`), and
+our VK mini app pointed at this PC, with a certificate (the top of `poster/app.py`). Photos are uploaded with another
+key, which lasts 24 hours: opened in VK, the poster gets it by itself.
+
+A single picture can be posted with `.venv\Scripts\python vk_post.py meme.jpg "text"` (`--postpone HOURS`).
 
 ## Data
 
@@ -34,11 +44,14 @@ data/<dataset>/annotations.json        annotator       (annotations.py)
 data/<dataset>/images/                 annotator: images of usable posts, if "keep images on disk" is on
                                        (else the pages and the combinator take them from VK)
 data/settings.json                     validation settings changed in the annotator (settings.py)
-output/                                memes from the combinator, each with a .json recipe
+baked/<key>.bake                       combinator: posts baked for making memes (bake.py); the key is a hash
+                                       of the input, so the same input is baked once
+output/                                memes from the combinator and the poster, each with a .json recipe (memes.py)
+output/posts.jsonl                     what the poster posted, and when it's published
 ```
 
-The module docstrings describe the formats. Scripts can use `datasets`, `annotations`, `settings`
-and `compose` directly.
+The module docstrings describe the formats. Scripts can use `datasets`, `annotations`, `settings`,
+`bake` and `compose` directly.
 
 ## Tests
 

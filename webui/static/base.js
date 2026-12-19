@@ -89,6 +89,21 @@ function datasetChips(list, selected) {
 // Values of the ticked checkboxes inside el.
 const checkedValues = el => [...el.querySelectorAll('input:checked')].map(i => i.value);
 
+// ---------------------------------------------------------------- a form of options
+
+// Fields for options the server describes: spec is name → {default, min, max, label, help}; an on/off
+// option (default true or false) is a checkbox, the others are whole numbers.
+function optionFields(spec, values) {
+  return Object.entries(spec).map(([k, s]) => typeof s.default === 'boolean'
+    ? `<label class="check" title="${esc(s.help)}"><input type="checkbox" id="o-${k}"${values[k] ? ' checked' : ''}> ${esc(s.label)}</label>`
+    : `<label title="${esc(s.help)}">${esc(s.label)} <input type="number" id="o-${k}" min="${s.min}" max="${s.max}" ` +
+      `step="1" value="${esc(values[k])}" required></label>`).join('');
+}
+const readFields = spec => Object.fromEntries(Object.entries(spec).map(([k, s]) =>
+  [k, typeof s.default === 'boolean' ? $(`o-${k}`).checked : Number($(`o-${k}`).value)]));
+// Values to start with: the saved ones (of options that still exist), defaults for the others.
+const optionValues = (spec, saved) => Object.fromEntries(Object.entries(spec).map(([k, s]) => [k, saved?.[k] ?? s.default]));
+
 // ---------------------------------------------------------------- status line & progress bar
 
 const statusHooks = [];   // called after every status change

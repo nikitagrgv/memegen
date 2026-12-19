@@ -1,0 +1,191 @@
+"""The poster: the plan, what gets posted and when (nothing real: VK is replaced), and the key for uploading."""
+import contextlib
+import io
+import json
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+from unittest import mock
+
+import memes
+import vk_client
+import vk_post
+from poster import app, process
+from tests.test_bake import Base, caption, entry, post
+from webui.server import Server
+
+KEY = {"access_token": "vk1.a.SECRET", "expires": int(time.time()) + 86400, "scope": "photos"}
+
+
+class PlanCheck(unittest.TestCase):
+    def test_defaults(self):
+        self.assertEqual(process.check_plan({}), process.Plan(10, None, 3600, False, False, False))
+
+    def test_bad(self):
+        for bad in ({"count": 0}, {"count": 1.5}, {"count": True}, {"count": 10_000}, {"period": 10}, {"period": float("inf")},
+                    {"start": time.time() - 3600}, {"start": "now"}, {"info": 1}, {"now": None}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                process.check_plan(bad)
+
+    def test_start_and_period_dont_matter_when_posting_now(self):
+        self.assertTrue(process.check_plan({"now": True, "start": 5, "period": 0}).now)
+
+
+class Run(Base):
+    """A run on a small dataset; making the pictures and VK are replaced."""
+
+    def setUp(self):
+        super().setUp()
+        self.dataset("ds", [(post(i), entry(caption(100, f"Текст номер {i}"), caption(400, f"Ещё текст {i}"))) for i in range(1, 9)])
+        self.posted, self.fail = [], []
+        out = Path(self.tmp.name) / "output"
+        out.mkdir()
+        for p in (mock.patch.object(memes, "OUTPUT", out), mock.patch.object(memes, "create", self.create),
+                  mock.patch.object(vk_post, "group_client", lambda: "group"), mock.patch.object(vk_post, "user_client", lambda: "user"),
+                  mock.patch.object(vk_post, "upload_photo", lambda data, vk: f"photo1_{len(data)}/{vk}"),
+                  mock.patch.object(vk_post, "post", self.post), contextlib.redirect_stdout(io.StringIO())):
+            p.__enter__()
+            self.addCleanup(p.__exit__, None, None, None)
+
+    def create(self, b, base, blocks, donors):
+        if self.fail:
+            raise self.fail.pop()
+        name = f"{base}.jpg"
+        (memes.OUTPUT / name).write_bytes(b"jpg")
+        return {"file": name, "url": f"/output/{name}", "recipe": {"base": {"key": b.entry(base)["key"]},
+                                                                   "donors": [{"key": b.entry(p)["key"]} for p, _ in donors]}}
+
+    def post(self, photo, text, at, vk):
+        self.posted.append((photo, text, at, vk))
+        return f"https://vk.ru/wall-1_{len(self.posted)}"
+
+    def run_plan(self, **plan):
+        done = []
+        process.run(["ds"], {}, process.check_plan(plan), done=lambda **p: done.append(p))
+        return done
+
+    def test_postponed_one_period_apart(self):
+        start = int(time.time()) + 5000
+        done = self.run_plan(count=3, start=start, period=1800)
+        self.assertEqual([at for _, _, at, _ in self.posted], [start, start + 1800, start + 3600])
+        self.assertEqual([d["publish_at"] for d in done], [start, start + 1800, start + 3600])
+        self.assertEqual({(photo, text, vk) for photo, text, _, vk in self.posted}, {("photo1_3/user", "", "group")})
+        self.assertEqual(process.last_scheduled(), start + 3600)
+        self.assertEqual(len({d["sources"][0] for d in done}), 3, "another base each time")
+
+    def test_starting_now_is_still_postponed(self):
+        now = time.time()
+        self.run_plan(count=3, period=60)
+        times = [at for _, _, at, _ in self.posted]
+        self.assertGreaterEqual(times[0], now + process.LEAD - 1)
+        self.assertTrue(all(b - a >= process.MIN_PERIOD for a, b in zip(times, times[1:])), times)
+
+    def test_right_away(self):
+        done = self.run_plan(count=2, now=True)
+        self.assertEqual([at for _, _, at, _ in self.posted], [None, None])
+        self.assertEqual(len(done), 2)
+        self.assertIsNone(process.last_scheduled())
+
+    def test_info_links_the_base_then_the_donors(self):
+        (d,) = self.run_plan(count=1, now=True, info=True)
+        links = self.posted[0][1].split("\n")
+        self.assertEqual(links, d["sources"])
+        self.assertEqual(len(links), 3)
+        logged = json.loads((memes.OUTPUT / process.LOG).read_text("utf-8"))
+        self.assertEqual(links, [f"https://vk.com/wall{k}" for k in [logged["base"]] + logged["donors"]])
+
+    def test_dry_run_posts_nothing(self):
+        with mock.patch.object(vk_post, "user_client", side_effect=AssertionError("no key needed")):
+            done = self.run_plan(count=2, dry=True)
+        self.assertEqual((len(done), self.posted, [d["url"] for d in done]), (2, [], [None, None]))
+        self.assertFalse((memes.OUTPUT / process.LOG).exists())
+
+    def test_a_meme_that_cant_be_made_is_replaced(self):
+        self.fail = [urllib.error.URLError("gone"), ValueError("not an image")]
+        self.assertEqual(len(self.run_plan(count=2, now=True)), 2)
+        self.fail = [ValueError("x")] * process.TRIES
+        with self.assertRaises(ValueError):
+            self.run_plan(count=1, now=True)
+
+    def test_vk_refusing_ends_the_run(self):
+        done, answers = [], iter(["https://vk.ru/wall-1_1", vk_client.VKError(214, "too many posts")])
+        with mock.patch.object(vk_post, "post", side_effect=answers), self.assertRaises(vk_client.VKError):
+            process.run(["ds"], {}, process.Plan(count=5), done=lambda **p: done.append(p))
+        self.assertEqual(len(done), 1)
+
+
+class Server_(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.file = Path(self.tmp.name) / "user_token.json"
+        self.out = io.StringIO()
+        for p in (mock.patch.object(vk_post, "USER_KEY_FILE", self.file), contextlib.redirect_stdout(self.out),
+                  contextlib.redirect_stderr(self.out)):
+            p.__enter__()
+            self.addCleanup(p.__exit__, None, None, None)
+        self.srv = Server(("127.0.0.1", 0), app.Handler)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+        self.tmp.cleanup()
+
+    def send(self, path, body=None, ctype="application/json"):
+        req = urllib.request.Request(f"http://127.0.0.1:{self.srv.server_address[1]}{path}",
+                                     data=None if body is None else json.dumps(body).encode(), headers={"Content-Type": ctype})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, r.read().decode(), r.headers
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, e.read().decode(), e.headers
+
+    def test_key_is_tried_saved_and_never_shown(self):
+        with mock.patch.object(vk_client.VK, "call", return_value={"upload_url": "https://x"}) as call:
+            code, body, _ = self.send("/api/token", KEY)
+        self.assertEqual((code, json.loads(body)), (200, {"error": None, "key": {"valid": True, "expires": KEY["expires"]}}))
+        call.assert_called_once_with("photos.getWallUploadServer", group_id=vk_post.GROUP_ID)
+        self.assertEqual(json.loads(self.file.read_text("utf-8")), KEY)
+        state = self.send("/api/state")[1]
+        self.assertTrue(json.loads(state)["key"]["valid"])
+        self.assertNotIn("SECRET", body + state + self.out.getvalue())
+
+    def test_a_key_that_cant_upload_doesnt_replace_the_saved_one(self):
+        self.file.write_text(json.dumps({**KEY, "access_token": "good"}), "utf-8")
+        with mock.patch.object(vk_client.VK, "call", side_effect=vk_client.VKError(15, "no access")):
+            body = json.loads(self.send("/api/token", KEY)[1])
+        self.assertIn("no access", body["error"])
+        self.assertTrue(body["key"]["valid"])
+        self.assertEqual(json.loads(self.file.read_text("utf-8"))["access_token"], "good")
+
+    def test_bad_requests(self):
+        self.assertEqual(self.send("/api/token", {"access_token": ""})[0], 400)
+        self.assertEqual(self.send("/api/token", {**KEY, "expires": "soon"})[0], 400)
+        self.assertEqual(self.send("/api/token", KEY, ctype="text/plain")[0], 415, "what another website could send")
+        self.assertFalse(self.file.exists())
+
+    def test_expired_key(self):
+        self.file.write_text(json.dumps({**KEY, "expires": 1}), "utf-8")
+        self.assertIsNone(vk_post.user_key())
+        with self.assertRaises(vk_client.VKError):
+            vk_post.user_client()
+
+    def test_only_vk_may_frame_the_page(self):
+        code, _, headers = self.send("/")
+        self.assertEqual(code, 200)
+        self.assertIn("frame-ancestors 'self' https://vk.com", headers["Content-Security-Policy"])
+
+    def test_one_run_at_a_time(self):
+        with app.RUNNING:
+            self.assertIn("Already", json.loads(self.send("/api/run", {"names": ["ds"]})[1])["message"])
+        self.assertEqual(json.loads(self.send("/api/run", {"names": []})[1])["type"], "error")
+        self.assertFalse(app.RUNNING.locked())
+
+
+if __name__ == "__main__":
+    unittest.main()

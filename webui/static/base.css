@@ -66,6 +66,11 @@ button:disabled { opacity: .5; cursor: default; }
 .ghost { background: none; color: var(--muted); font-size: 13px; padding: 4px 10px; }
 .ghost:hover { color: var(--text); border-color: var(--muted); }
 
+/* a form of options, see optionFields() */
+.options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.options label { cursor: help; }
+.options input[type=number] { width: 80px; }
+
 /* ---------- status + progress bar ---------- */
 .status { flex: 1 1 280px; display: flex; align-items: center; justify-content: flex-end; gap: 10px; font-size: 13px; color: var(--muted); }
 .status.error { color: var(--err); }

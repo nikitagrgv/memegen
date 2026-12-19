@@ -1,0 +1,142 @@
+"""Poster: makes random memes and posts them to the VK community, postponed or right away.
+
+    python -m poster                  → starts it and opens it in the browser
+    python -m poster --no-browser
+
+It runs on this PC at https://localhost:10888 and http://localhost:10889, and is also the page of our VK mini
+app (vk.com/app54895478): inside VK it gets the key for uploading photos by itself. The key lasts 24 hours
+and is saved to secret/user_token.json, so until then the page works outside VK too; the browser is opened
+on whichever is needed. The key is never shown or printed. Why it takes a mini app: see vk_post.py.
+
+The VK app's settings (dev.vk.com → Настройки → Размещение → Десктопная версия сайта → Режим разработки) have
+one of the two addresses: only the app's admins get it, and it works while this runs. The browser warns about
+the https one's self-signed certificate: open the address itself once and accept it, as VK's frame can't ask.
+The certificate, secret/localhost.pem, is made with (Git Bash, in the project's folder):
+    OPENSSL_CONF=$(cygpath -m /mingw64/etc/ssl/openssl.cnf) MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 \
+        -nodes -days 825 -subj /CN=localhost -addext subjectAltName=DNS:localhost \
+        -keyout secret/key.tmp -out secret/cert.tmp &&
+        cat secret/key.tmp secret/cert.tmp > secret/localhost.pem && rm secret/key.tmp secret/cert.tmp
+
+The posting itself is in process.py.
+"""
+import argparse
+import json
+import ssl
+import sys
+import threading
+import time
+import webbrowser
+from pathlib import Path
+
+import bake
+import imgutil
+import memes
+import vk_client
+import vk_post
+from poster import process
+from webui.server import AppHandler, Server
+
+CERT_FILE = vk_post.SECRET / "localhost.pem"
+APP_ID = 54895478
+HTTPS_PORT, HTTP_PORT = 10888, 10889
+RUNNING = threading.Lock()  # one run at a time, whatever the number of tabs
+
+
+class Handler(AppHandler):
+    static_dir = Path(__file__).parent / "static"
+
+    def end_headers(self):
+        # A click here posts to the community, so only VK may show this page inside its own.
+        self.send_header("Content-Security-Policy",
+                         "frame-ancestors 'self' https://vk.com https://*.vk.com https://vk.ru https://*.vk.ru")
+        super().end_headers()
+
+    def get(self, path, query):
+        if path == "/api/state":
+            return self.send_json(200, {"options": bake.options_spec(), "key": key_state(), "app_id": APP_ID,
+                                        "group_id": vk_post.GROUP_ID, "max_posts": process.MAX_POSTS,
+                                        "last_scheduled": process.last_scheduled()})
+        if path.startswith("/output/"):
+            file = memes.served_image(path)
+            return file is not None and self.send_file(file, cache=True)
+        return False
+
+    def post(self, path, body):
+        if path == "/api/token":
+            try:
+                return self.send_json(200, save_token(body))
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
+        if path == "/api/run":
+            return self.stream(self._run, body)
+        return False
+
+    def _run(self, req: dict) -> None:
+        """{"names": [datasets], "options": {bake options}, "plan": see process.check_plan()}
+        → "status" and "post" lines, then "result" or "error"."""
+        if not RUNNING.acquire(blocking=False):
+            return self.emit(type="error", message="Already making posts (in another tab?)")
+        try:
+            n = process.run(req.get("names"), req.get("options"), process.check_plan(req.get("plan") or {}),
+                            status=lambda text: self.emit(type="status", text=text),
+                            done=lambda **post: self.emit(type="post", **post))
+            self.emit(type="result", posts=n, last_scheduled=process.last_scheduled())
+        except (ValueError, FileNotFoundError, vk_client.VKError) as e:
+            self.emit(type="error", message=str(e))
+        finally:
+            RUNNING.release()
+
+
+def key_state() -> dict:
+    """{"valid", "expires": unix time or 0}: what the page may know about the key."""
+    key = vk_post.user_key()
+    return {"valid": key is not None, "expires": key["expires"] if key else 0}
+
+
+def save_token(data: dict) -> dict:
+    """Try the key VK gave the page (asking VK for an address to upload a photo to) and save it if it works
+    → {"error": VK's answer if it doesn't, or None, "key": key_state()}."""
+    token, expires, scope = data.get("access_token"), data.get("expires") or 0, data.get("scope") or ""
+    if not isinstance(token, str) or not token or not isinstance(expires, int) or not isinstance(scope, str):
+        raise ValueError("Not a VK key")
+    try:
+        vk_client.VK(token).call("photos.getWallUploadServer", group_id=vk_post.GROUP_ID)
+    except vk_client.VKError as e:
+        print(f"VK gave a key that can't upload photos: {e}")
+        return {"error": str(e), "key": key_state()}
+    imgutil.write_bytes(vk_post.USER_KEY_FILE, json.dumps({"access_token": token, "expires": expires, "scope": scope}).encode())
+    print("Got a key for uploading photos, valid until "
+          + (time.strftime("%Y-%m-%d %H:%M", time.localtime(expires)) if expires else "it's revoked"))
+    return {"error": None, "key": key_state()}
+
+
+def main() -> None:
+    sys.stdout.reconfigure(errors="replace")  # Windows consoles can't print every character
+    ap = argparse.ArgumentParser(prog="python -m poster")
+    ap.add_argument("--no-browser", action="store_true")
+    args = ap.parse_args()
+    if not CERT_FILE.is_file():
+        raise SystemExit(f"No certificate {CERT_FILE}: see the top of poster/app.py for how to make it")
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(CERT_FILE)
+    try:  # these very ports: the VK app's settings have the address
+        secure, plain = Server(("127.0.0.1", HTTPS_PORT), Handler), Server(("127.0.0.1", HTTP_PORT), Handler)
+    except OSError as e:
+        raise SystemExit(f"Can't use the ports {HTTPS_PORT} and {HTTP_PORT}: is the poster running already? ({e})") from None
+    # the handshake is left to each request's thread, so a stalled one doesn't hold up the others
+    secure.socket = tls.wrap_socket(secure.socket, server_side=True, do_handshake_on_connect=False)
+    threading.Thread(target=plain.serve_forever, daemon=True).start()
+    here, in_vk = f"http://localhost:{HTTP_PORT}/", f"https://vk.com/app{APP_ID}"
+    print(f"Memebot poster: {here}   (Ctrl+C to stop)\nIn VK, to get a new key for uploading photos: {in_vk}", flush=True)
+    if not args.no_browser:
+        key = vk_post.user_key()
+        fresh = key and (not key["expires"] or key["expires"] > time.time() + 3600)
+        threading.Timer(0.5, webbrowser.open, [here if fresh else in_vk]).start()
+    try:
+        secure.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memebot poster</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f766e'/%3E%3Cpath d='M7 16 25 7l-5 18-5-7z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="row">
+    <div class="field ds-multi">
+      <span>Datasets to make memes from</span>
+      <div id="ds-list" class="ds-list"></div>
+    </div>
+    <span id="key" class="key muted"></span>
+  </div>
+  <form id="form">
+    <div class="row controls"><span id="options" class="options"></span></div>
+    <div class="row controls posting">
+      <label title="How many posts to make, each with its own random meme">Posts <input id="count" type="number" min="1" step="1" value="10" required></label>
+      <label title="When the first post is published. Empty: now (a postponed post has to be a little ahead, so in about 2 minutes)">Start
+        <input id="start" type="datetime-local"></label>
+      <button id="continue" type="button" class="ghost" title="Start one period after the last of the postponed posts made here" hidden></button>
+      <label title="Time from one post to the next">Every <input id="period" type="number" min="0.05" step="any" value="1" required> h</label>
+      <label class="check" title="Publish all the posts at once, right now, instead of postponing them"><input id="now" type="checkbox"> post immediately</label>
+      <label class="check" title="The post's text: links to the original posts, the base first, then the text donors"><input id="info" type="checkbox"> add info</label>
+    </div>
+    <div class="row controls">
+      <button id="run" type="submit" class="primary big" disabled></button>
+      <button id="dry" type="submit" class="big" title="Make the memes and show them here, but post nothing" disabled>Only show memes</button>
+      <button id="stop" type="button" class="primary stop big" title="Stop after the post being made now" hidden>Stop</button>
+      <span id="plan" class="muted"></span>
+      <div id="status" class="status" hidden>
+        <div class="bar" id="bar"><div id="bar-fill"></div></div>
+        <span id="status-text"></span>
+      </div>
+    </div>
+  </form>
+</header>
+
+<main>
+  <p id="empty" class="hint">The posts made will be shown here. Keep this page open while they're being made.</p>
+  <section id="cards" class="cards"></section>
+</main>
+
+<!-- one exact version, checked by its hash: this page handles a key -->
+<script src="https://unpkg.com/@vkontakte/vk-bridge@3.1.0/dist/browser.min.js" crossorigin="anonymous"
+        integrity="sha384-iiQRsgrJWKnarCly8fu5uFGwb9Rf9FcRWUOJSWEMqoPFe9FVsoo9xMgv6W/9knQz"></script>
+<script src="base.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -12,10 +12,16 @@
 <header class="topbar">
   <div class="row">
     <div class="field ds-multi">
-      <span>Datasets to take posts from</span>
+      <span>Datasets to bake</span>
       <div id="ds-list" class="ds-list"></div>
     </div>
   </div>
+  <form id="bake-form" class="row controls">
+    <span id="options" class="options"></span>
+    <button id="bake" type="submit" class="primary" title="Bake the usable posts of the ticked datasets into one file, and make the memes from it. The same datasets and options again take no time: the file is kept" disabled>Bake</button>
+    <span id="bake-hint" class="muted"></span>
+    <button id="bakes-toggle" type="button" class="ghost end" aria-expanded="false">📦 Baked files</button>
+  </form>
   <div class="row controls">
     <button id="random" type="button" class="big" title="Random base post and random text donors" disabled>🎲 Random</button>
     <button id="create" type="button" class="primary big" title="Make the meme and save it to output/" disabled>Create</button>
@@ -29,6 +35,16 @@
 </header>
 
 <main>
+  <section id="bakes" class="panel bakes" hidden>
+    <div class="panel-head">
+      <h2>Baked files</h2>
+      <span class="muted">in <code id="bakes-dir">baked/</code> · a file has everything a server needs to make memes ·
+        baked again only when the datasets' files, the options or the validation settings change</span>
+      <span class="end"><button id="bakes-outdated" type="button" class="danger" hidden></button></span>
+    </div>
+    <div class="table-wrap"><table id="bakes-table" class="bakes-table"></table></div>
+  </section>
+
   <p id="empty" class="hint"></p>
   <div id="work" class="work" hidden>
     <section class="panel">
@@ -68,9 +84,9 @@
       <b id="picker-title"></b>
       <label>Dataset <select id="picker-ds"></select></label>
       <label>Sort <select id="picker-sort">
+        <option value="random">random</option>
         <option value="likes">most liked</option>
         <option value="date">newest</option>
-        <option value="random">random</option>
       </select></label>
       <span id="picker-count" class="muted"></span>
       <button id="picker-close" type="button" class="ghost end">✕ Close</button>

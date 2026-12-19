@@ -1,0 +1,8 @@
+/* Poster's own look; the shared parts are in /base.css (webui/static). */
+:root { --page: 1400px; }
+.key { align-self: center; }
+.key.bad { color: var(--err); }
+.posting input[type=number] { width: 80px; }
+.posting label { cursor: help; }
+.card img { width: 100%; border-radius: 8px; display: block; }
+.sources { margin: 0; padding-left: 18px; font-size: 13px; }

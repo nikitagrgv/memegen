@@ -1,0 +1,102 @@
+"""Making a meme from a bake's posts and saving it to output/; used by the combinator and the poster.
+
+    b = bake.load(key)
+    base, donors = b.random_meme()
+    meme = memes.create(b, base, list(range(len(donors))), donors)   # {"file", "url", "recipe"}
+
+The images are downloaded from VK, as a server would (a bake with debug data uses a dataset's local copy
+if the annotator kept one). Saved are output/<time>-<base post>.jpg and a .json recipe next to it: which
+posts and blocks went in.
+"""
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+import urllib.parse
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+import annotations
+import bake
+import compose
+import imgutil
+
+OUTPUT = Path(__file__).parent / "output"
+
+
+def create(b: bake.Bake, base: int, blocks: list[int], donors: list[tuple[int, int]]) -> dict:
+    """base: the base post; blocks: its blocks to replace; donors: a (post, block) for each of them, all as
+    numbered in the bake → saves the meme, returns {"file", "url" (as the apps serve it), "recipe"}."""
+    if len(donors) != len(blocks):
+        raise ValueError(f"{len(blocks)} blocks to replace need {len(blocks)} donors, not {len(donors)}")
+    for p, ids in [(base, blocks)] + [(p, [j]) for p, j in donors]:
+        if not isinstance(p, int) or not 0 <= p < len(b):
+            raise ValueError(f"No post {p!r} in the bake")
+        if not all(isinstance(i, int) and 0 <= i < b.block_count(p) for i in ids):
+            raise ValueError(f"Post {p} of the bake has no block {ids}")
+    if not blocks or len(set(blocks)) != len(blocks):
+        raise ValueError("Bad list of base blocks to replace")
+
+    entry, *found = [b.entry(p) for p in [base] + [p for p, _ in donors]]
+    with ThreadPoolExecutor(8) as ex:  # all the downloads at once
+        base_img, *donor_imgs = ex.map(post_image, [entry] + found)
+    meme = compose.make_meme(base_img, entry, blocks, [(img, e, j) for img, e, (_, j) in zip(donor_imgs, found, donors)])
+
+    OUTPUT.mkdir(exist_ok=True)
+    stem = f"{time.strftime('%Y%m%d-%H%M%S')}-{entry['key']}"
+    n = 1
+    while (OUTPUT / f"{stem}.jpg").exists():
+        n += 1
+        stem = f"{stem.rsplit('~', 1)[0]}~{n}"
+    imgutil.write_jpeg(OUTPUT / f"{stem}.jpg", meme)
+    recipe = {  # block ids as in the bake: a post's text blocks, top to bottom
+        "created_at": int(time.time()),
+        "bake": b.key,
+        "base": {"post": base, "dataset": entry["dataset"], "key": entry["key"], "blocks": blocks},
+        "donors": [{"post": p, "dataset": e["dataset"], "key": e["key"], "block": j} for (p, j), e in zip(donors, found)],
+    }
+    (OUTPUT / f"{stem}.json").write_text(json.dumps(recipe, ensure_ascii=False, indent=1) + "\n", "utf-8")
+    print(f"Created output/{stem}.jpg")
+    return {"file": f"{stem}.jpg", "url": f"/output/{urllib.parse.quote(stem)}.jpg", "recipe": recipe}
+
+
+def served_image(path: str) -> Path | None:
+    """The meme at an app's address /output/<file>.jpg; None if it isn't such an address."""
+    name = urllib.parse.unquote(path.removeprefix("/output/"))
+    return OUTPUT / name if path.startswith("/output/") and re.fullmatch(r"[\w.~-]+\.jpg", name) else None
+
+
+_cache: OrderedDict[str, bytes] = OrderedDict()  # downloaded images, the most recently used last
+_cache_lock = threading.Lock()
+CACHE_SIZE = 64
+
+
+def post_image(entry: dict) -> np.ndarray:
+    """A baked post's image (Bake.entry()): downloaded from its url, or the dataset's local copy if the
+    bake has debug data and the annotator kept one; scaled to the size its boxes are for, should VK
+    send another size."""
+    path = annotations.local_image(entry["dataset"], entry) if entry.get("image") else None
+    if path:
+        img = imgutil.read_image(path)
+    else:
+        url = entry["url"]
+        with _cache_lock:
+            data = _cache.get(url)
+            if data:
+                _cache.move_to_end(url)
+        if data is None:
+            data = imgutil.download(url)
+            with _cache_lock:
+                _cache[url] = data
+                while len(_cache) > CACHE_SIZE:
+                    _cache.popitem(last=False)
+        img = imgutil.decode(data)
+    if img.shape[:2] != (entry["h"], entry["w"]):
+        img = cv2.resize(img, (entry["w"], entry["h"]), interpolation=cv2.INTER_AREA)
+    return img
