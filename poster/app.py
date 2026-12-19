@@ -42,6 +42,20 @@ HTTPS_PORT, HTTP_PORT = 10888, 10889
 RUNNING = threading.Lock()  # one run at a time, whatever the number of tabs
 
 
+class PosterServer(Server):
+    _hinted = False
+
+    def handle_error(self, request, client_address):
+        """A browser drops the connection when it meets the self-signed certificate, even one it was told to
+        accept: nothing to worry about, so a hint (once) and no traceback."""
+        if not isinstance(sys.exception(), ssl.SSLError):
+            return super().handle_error(request, client_address)
+        if not self._hinted:
+            self._hinted = True
+            print(f"The browser didn't like the page's own certificate. That's fine if the page shows in VK; if it stays "
+                  f"blank there, open https://localhost:{HTTPS_PORT}/ and accept the certificate.", flush=True)
+
+
 class Handler(AppHandler):
     static_dir = Path(__file__).parent / "static"
 
@@ -120,7 +134,7 @@ def main() -> None:
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(CERT_FILE)
     try:  # these very ports: the VK app's settings have the address
-        secure, plain = Server(("127.0.0.1", HTTPS_PORT), Handler), Server(("127.0.0.1", HTTP_PORT), Handler)
+        secure, plain = PosterServer(("127.0.0.1", HTTPS_PORT), Handler), PosterServer(("127.0.0.1", HTTP_PORT), Handler)
     except OSError as e:
         raise SystemExit(f"Can't use the ports {HTTPS_PORT} and {HTTP_PORT}: is the poster running already? ({e})") from None
     # the handshake is left to each request's thread, so a stalled one doesn't hold up the others

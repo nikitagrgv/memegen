@@ -9,6 +9,7 @@ const state = {
   spec: {},             // bake options: name → {default, min, max, label, help}
   selected: [],         // dataset names ticked
   key: null,            // {valid, expires}: the key for uploading photos
+  startSet: false,      // the start was chosen; else it's now, and the field follows the clock
   lastScheduled: null,  // unix time of the last postponed post made here, if it's still ahead
   aborter: null,        // of the run going on
   appId: 0, groupId: 0,
@@ -52,13 +53,18 @@ async function getKey() {
 
 // ---------------------------------------------------------------- the form
 
-const startTime = () => $('start').value ? Math.floor(new Date($('start').value).getTime() / 1000) : null;
+const startTime = () => state.startSet ? Math.floor(new Date($('start').value).getTime() / 1000) : null;
 const period = () => Math.round(Number($('period').value) * 3600);   // in seconds
 
 function setStart(ts) {   // datetime-local wants the local time as "2026-12-20T04:30"
   const d = new Date(ts * 1000);
   $('start').value = new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
+
+function followClock() {
+  if (!state.startSet && document.activeElement !== $('start')) setStart(Date.now() / 1000);
+}
+setInterval(followClock, 5000);
 
 function renderForm() {
   const running = !!state.aborter, now = $('now').checked, n = Number($('count').value) || 0;
@@ -75,9 +81,14 @@ function renderForm() {
     : now || !n || !(period() > 0) ? '' : `${start ? fmtShort(start) : 'now'}${n > 1 ? ` → ${fmtShort(last)}` : ''}`;
 }
 
-$('form').addEventListener('input', () => { renderForm(); savePrefs(); });
+$('form').addEventListener('input', e => {
+  if (e.target === $('start')) state.startSet = !!$('start').value;   // cleared: now again
+  renderForm();
+  savePrefs();
+});
+$('start').addEventListener('blur', followClock);
 $('ds-list').addEventListener('change', () => { state.selected = checkedValues($('ds-list')); renderForm(); savePrefs(); });
-$('continue').addEventListener('click', () => { setStart(state.lastScheduled + period()); renderForm(); });
+$('continue').addEventListener('click', () => { state.startSet = true; setStart(state.lastScheduled + period()); renderForm(); });
 $('form').addEventListener('submit', e => { e.preventDefault(); run(e.submitter === $('dry')); });
 $('stop').addEventListener('click', () => state.aborter?.abort());
 
@@ -134,8 +145,9 @@ async function run(dry) {
 
 function savePrefs() {
   try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify({ selected: state.selected, options: readFields(state.spec),
-      count: $('count').value, period: $('period').value, info: $('info').checked }));   // not "immediately": each time on purpose
+    const unticked = [...$('ds-list').querySelectorAll('input:not(:checked)')].map(i => i.value);   // so new datasets start ticked
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ unticked, options: readFields(state.spec),
+      count: $('count').value, period: $('period').value, addInfo: $('info').checked }));   // not "immediately": each time on purpose
   } catch { /* optional */ }
 }
 
@@ -155,12 +167,13 @@ async function refresh() {
   } catch (err) {
     return showStatus(`Server not reachable: ${err.message}`, { error: true });
   }
-  state.selected = (prefs.selected || []).filter(n => list.some(d => d.name === n));
+  state.selected = list.map(d => d.name).filter(n => !prefs.unticked?.includes(n));
   $('ds-list').innerHTML = datasetChips(list, state.selected);
   $('options').innerHTML = optionFields(state.spec, optionValues(state.spec, prefs.options));
   if (prefs.count) $('count').value = prefs.count;
   if (prefs.period) $('period').value = prefs.period;
-  $('info').checked = !!prefs.info;
+  $('info').checked = prefs.addInfo ?? true;
+  followClock();
   renderForm();
   if (inVk) { await getKey(); renderForm(); }
 })();

@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import ssl
 import tempfile
 import threading
 import time
@@ -179,6 +180,18 @@ class Server_(unittest.TestCase):
         code, _, headers = self.send("/")
         self.assertEqual(code, 200)
         self.assertIn("frame-ancestors 'self' https://vk.com", headers["Content-Security-Policy"])
+
+    def test_a_refused_certificate_is_no_traceback(self):
+        srv = app.PosterServer(("127.0.0.1", 0), app.Handler)
+        self.addCleanup(srv.server_close)
+        for error, shown in ((ssl.SSLError("certificate unknown"), False), (KeyError("a bug"), True)):
+            for _ in range(2):
+                try:
+                    raise error
+                except Exception:
+                    srv.handle_error(None, ("127.0.0.1", 1))
+            self.assertEqual("Traceback" in self.out.getvalue(), shown)
+        self.assertEqual(self.out.getvalue().count("accept the certificate"), 1)
 
     def test_one_run_at_a_time(self):
         with app.RUNNING:
