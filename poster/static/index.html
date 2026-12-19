@@ -21,16 +21,18 @@
     <div class="row controls"><span id="options" class="options"></span></div>
     <div class="row controls posting">
       <label title="How many posts to make, each with its own random meme">Posts <input id="count" type="number" min="1" step="1" value="10" required></label>
-      <label title="When the first post is published. Until you change it, it's the current time (a postponed post has to be a little ahead, so in about 2 minutes); clear it to get back to that">Start
+      <label title="When the next postponed post is published. After each one it moves on by the period, and it's remembered. Never in the past: then it's the current time (a post has to be a little ahead, so in about 2 minutes)">Start
         <input id="start" type="datetime-local"></label>
-      <button id="continue" type="button" class="ghost" title="Start one period after the last of the postponed posts made here" hidden></button>
+      <button id="start-now" type="button" class="ghost" title="Start at the current time">now</button>
+      <button id="start-last" type="button" class="ghost" title="Start one period after the last postponed post the group has in VK, made here or by hand">after last postponed</button>
       <label title="Time from one post to the next">Every <input id="period" type="number" min="0.05" step="any" value="1" required> h</label>
       <label class="check" title="Publish all the posts at once, right now, instead of postponing them"><input id="now" type="checkbox"> post immediately</label>
       <label class="check" title="The post's text: links to the original posts, the base first, then the text donors"><input id="info" type="checkbox" checked> add info</label>
     </div>
     <div class="row controls">
       <button id="run" type="submit" class="primary big" disabled></button>
-      <button id="dry" type="submit" class="big" title="Make the memes and show them here, but post nothing" disabled>Only show memes</button>
+      <button id="dry" type="submit" class="big" title="Make new memes and show them here without posting: then post the ones you like" disabled></button>
+      <button id="post-shown" type="button" class="primary big" title="Post the memes shown below that aren't posted yet, in this order" hidden></button>
       <button id="stop" type="button" class="primary stop big" title="Stop after the post being made now" hidden>Stop</button>
       <span id="plan" class="muted"></span>
       <div id="status" class="status" hidden>
@@ -42,7 +44,7 @@
 </header>
 
 <main>
-  <p id="empty" class="hint">The posts made will be shown here. Keep this page open while they're being made.</p>
+  <p id="empty" class="hint">The memes will be shown here. Keep this page open while they're being made or posted.</p>
   <section id="cards" class="cards"></section>
 </main>
 

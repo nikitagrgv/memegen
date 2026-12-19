@@ -6,3 +6,4 @@
 .posting label { cursor: help; }
 .card img { width: 100%; border-radius: 8px; display: block; }
 .sources { margin: 0; padding-left: 18px; font-size: 13px; }
+.card.posted { border-color: var(--ok); }

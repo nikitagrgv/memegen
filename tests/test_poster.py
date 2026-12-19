@@ -28,7 +28,7 @@ class PlanCheck(unittest.TestCase):
 
     def test_bad(self):
         for bad in ({"count": 0}, {"count": 1.5}, {"count": True}, {"count": 10_000}, {"period": 10}, {"period": float("inf")},
-                    {"start": time.time() - 3600}, {"start": "now"}, {"info": 1}, {"now": None}):
+                    {"start": "now"}, {"info": 1}, {"now": None}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 process.check_plan(bad)
 
@@ -56,40 +56,80 @@ class Run(Base):
         if self.fail:
             raise self.fail.pop()
         name = f"{base}.jpg"
+        recipe = {"base": {"key": b.entry(base)["key"]}, "donors": [{"key": b.entry(p)["key"]} for p, _ in donors]}
         (memes.OUTPUT / name).write_bytes(b"jpg")
-        return {"file": name, "url": f"/output/{name}", "recipe": {"base": {"key": b.entry(base)["key"]},
-                                                                   "donors": [{"key": b.entry(p)["key"]} for p, _ in donors]}}
+        (memes.OUTPUT / f"{base}.json").write_text(json.dumps(recipe), "utf-8")
+        return {"file": name, "url": f"/output/{name}", "recipe": recipe}
 
     def post(self, photo, text, at, vk):
         self.posted.append((photo, text, at, vk))
         return f"https://vk.ru/wall-1_{len(self.posted)}"
 
-    def run_plan(self, **plan):
+    def run_plan(self, files=None, **plan):
         done = []
-        process.run(["ds"], {}, process.check_plan(plan), done=lambda **p: done.append(p))
+        if files:
+            process.post_made(files, process.check_plan(plan), done=lambda **p: done.append(p))
+        else:
+            process.run(["ds"], {}, process.check_plan(plan), done=lambda **p: done.append(p))
         return done
 
     def test_postponed_one_period_apart(self):
-        start = int(time.time()) + 5000
+        start = int(time.time()) // 60 * 60 + 6000
         done = self.run_plan(count=3, start=start, period=1800)
         self.assertEqual([at for _, _, at, _ in self.posted], [start, start + 1800, start + 3600])
         self.assertEqual([d["publish_at"] for d in done], [start, start + 1800, start + 3600])
         self.assertEqual({(photo, text, vk) for photo, text, _, vk in self.posted}, {("photo1_3/user", "", "group")})
-        self.assertEqual(process.last_scheduled(), start + 3600)
+        self.assertEqual([d["next_start"] for d in done], [start + 1800, start + 3600, start + 5400])
+        self.assertEqual(process.next_start(), start + 5400, "the next run goes on from there")
         self.assertEqual(len({d["sources"][0] for d in done}), 3, "another base each time")
 
     def test_starting_now_is_still_postponed(self):
-        now = time.time()
-        self.run_plan(count=3, period=60)
-        times = [at for _, _, at, _ in self.posted]
-        self.assertGreaterEqual(times[0], now + process.LEAD - 1)
-        self.assertTrue(all(b - a >= process.MIN_PERIOD for a, b in zip(times, times[1:])), times)
+        for start in (None, time.time() - 5000):  # a time that has passed is now too
+            self.posted.clear()
+            now = time.time()
+            self.run_plan(count=3, period=60, start=start)
+            times = [at for _, _, at, _ in self.posted]
+            self.assertTrue(now + process.LEAD - 1 <= times[0] <= now + process.LEAD + 62, times)
+            self.assertEqual([t % 60 for t in times], [0, 0, 0])
+            self.assertEqual([b - a for a, b in zip(times, times[1:])], [60, 60])
+
+    def test_next_start_that_has_passed(self):
+        process._state_file().write_text(json.dumps({"next_start": int(time.time()) - 5}), "utf-8")
+        self.assertIsNone(process.next_start())
+
+    def test_shown_memes_are_posted_as_they_are(self):
+        shown = self.run_plan(count=3, dry=True)
+        files = [shown[2]["file"], shown[0]["file"]]  # one was taken off
+        start = int(time.time()) // 60 * 60 + 6000
+        with mock.patch.object(memes, "create", side_effect=AssertionError("nothing new is made")):
+            done = self.run_plan(files, start=start, info=True)
+            self.run_plan([shown[1]["file"]], now=True)
+        self.assertEqual([d["file"] for d in done], files)
+        self.assertEqual([d["sources"] for d in done], [shown[2]["sources"], shown[0]["sources"]])
+        self.assertEqual([(t, at) for _, t, at, _ in self.posted], [("\n".join(shown[2]["sources"]), start),
+                                                                   ("\n".join(shown[0]["sources"]), start + 3600), ("", None)])
+        self.assertEqual(process.next_start(), start + 7200, "posting right away doesn't move it")
+
+    def test_only_memes_from_output_are_posted(self):
+        good = self.run_plan(count=1, dry=True)[0]["file"]
+        for bad in ([], "x.jpg", ["gone.jpg"], ["../secret/x.jpg"], [good, "gone.jpg"], [good.replace(".jpg", ".json")], [5]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                process.post_made(bad, process.Plan())
+        self.assertEqual(self.posted, [])
+
+    def test_last_postponed_asks_vk(self):
+        pages = {0: {"count": 101, "items": [{"date": 50 + i} for i in range(100)]}, 100: {"count": 101, "items": [{"date": 7}]}}
+        vk = mock.Mock(call=lambda method, **p: pages[p["offset"]])
+        with mock.patch.object(vk_post, "user_client", lambda: vk):
+            self.assertEqual(process.last_postponed(), 149)
+            pages[0] = {"count": 0, "items": []}
+            self.assertIsNone(process.last_postponed())
 
     def test_right_away(self):
         done = self.run_plan(count=2, now=True)
         self.assertEqual([at for _, _, at, _ in self.posted], [None, None])
         self.assertEqual(len(done), 2)
-        self.assertIsNone(process.last_scheduled())
+        self.assertIsNone(process.next_start())
 
     def test_info_links_the_base_then_the_donors(self):
         (d,) = self.run_plan(count=1, now=True, info=True)

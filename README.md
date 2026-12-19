@@ -48,6 +48,7 @@ baked/<key>.bake                       combinator: posts baked for making memes 
                                        of the input, so the same input is baked once
 output/                                memes from the combinator and the poster, each with a .json recipe (memes.py)
 output/posts.jsonl                     what the poster posted, and when it's published
+data/poster.json                       when the poster's next postponed post is due
 ```
 
 The module docstrings describe the formats. Scripts can use `datasets`, `annotations`, `settings`,

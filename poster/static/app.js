@@ -1,6 +1,7 @@
 'use strict';
-// Poster page: choose the datasets, the options and when to post; make the posts. Opened inside VK (as the
-// page of our mini app) it first gets a key for uploading photos and hands it to the server on this PC.
+// Poster page: make new memes and post them, or only show them and post the ones that are liked; right away
+// or postponed, one after another. Opened inside VK (as the page of our mini app) it first gets a key for
+// uploading photos and hands it to the server on this PC.
 
 const PREFS_KEY = 'memebot.poster.prefs';
 const inVk = new URLSearchParams(location.search).has('vk_app_id');   // VK adds it when it opens the app
@@ -9,9 +10,9 @@ const state = {
   spec: {},             // bake options: name → {default, min, max, label, help}
   selected: [],         // dataset names ticked
   key: null,            // {valid, expires}: the key for uploading photos
-  startSet: false,      // the start was chosen; else it's now, and the field follows the clock
-  lastScheduled: null,  // unix time of the last postponed post made here, if it's still ahead
+  startSet: false,      // the start is a time ahead; else it's now, and the field follows the clock
   aborter: null,        // of the run going on
+  nextStart: null,      // unix time saved by the server: one period after the last post postponed here
   appId: 0, groupId: 0,
 };
 
@@ -51,88 +52,146 @@ async function getKey() {
   }
 }
 
-// ---------------------------------------------------------------- the form
+// ---------------------------------------------------------------- when to post
 
-const startTime = () => state.startSet ? Math.floor(new Date($('start').value).getTime() / 1000) : null;
+const startTime = () => state.startSet ? Math.floor(new Date($('start').value).getTime() / 1000) : null;   // null: now
 const period = () => Math.round(Number($('period').value) * 3600);   // in seconds
 
-function setStart(ts) {   // datetime-local wants the local time as "2026-12-20T04:30"
+function showStart(ts) {   // datetime-local wants the local time as "2026-12-20T04:30"
   const d = new Date(ts * 1000);
   $('start').value = new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
+// Start at this time, or now if it has passed (or there's none).
+function setStart(ts) {
+  state.startSet = !!ts && ts > Date.now() / 1000;
+  showStart(state.startSet ? ts : Date.now() / 1000);
+  renderForm();
+}
+
+// The start follows the clock while it's "now", and becomes "now" when its time passes.
 function followClock() {
-  if (!state.startSet && document.activeElement !== $('start')) setStart(Date.now() / 1000);
+  if (document.activeElement === $('start')) return;   // being edited
+  if (!state.startSet || !(startTime() > Date.now() / 1000)) setStart(null);
 }
 setInterval(followClock, 5000);
 
+$('start').addEventListener('input', () => { state.startSet = !!$('start').value; renderForm(); });
+$('start').addEventListener('blur', followClock);
+$('start-now').addEventListener('click', () => setStart(null));
+$('start-last').addEventListener('click', async () => {
+  $('start-last').disabled = true;
+  try {
+    const { at } = await api('/api/last_postponed');
+    setStart(at && at + period());
+    showStatus(at ? `The group's last postponed post is at ${fmtShort(at)}` : 'The group has no postponed posts: starting now', { fade: true });
+  } catch (err) {
+    showStatus(`Couldn't ask VK: ${err.message}`, { error: true });
+  }
+  renderForm();
+});
+
+// ---------------------------------------------------------------- the form
+
+const unposted = () => [...document.querySelectorAll('.card[data-file]:not(.posted)')];
+
 function renderForm() {
-  const running = !!state.aborter, now = $('now').checked, n = Number($('count').value) || 0;
-  $('start').disabled = $('period').disabled = $('continue').disabled = now;
-  $('run').textContent = now ? `Publish ${plural(n, 'post')} now` : `Create ${plural(n, 'postponed post')}`;
-  $('run').disabled = !state.selected.length || !state.key?.valid;
+  const running = !!state.aborter, now = $('now').checked, n = Number($('count').value) || 0, shown = unposted().length;
+  const canPost = !!state.key?.valid;
+  $('start').disabled = $('start-now').disabled = $('start-last').disabled = $('period').disabled = now;
+  $('run').textContent = now ? `Publish ${plural(n, 'new meme')} now` : `Postpone ${plural(n, 'new meme')}`;
+  $('dry').textContent = `Only show ${plural(n, 'new meme')}`;
+  $('post-shown').textContent = now ? `Publish ${plural(shown, 'shown meme')} now` : `Postpone ${plural(shown, 'shown meme')}`;
+  $('run').disabled = !state.selected.length || !canPost;
   $('dry').disabled = !state.selected.length;
+  $('post-shown').disabled = !canPost;
   $('run').hidden = $('dry').hidden = running;
+  $('post-shown').hidden = running || !shown;
   $('stop').hidden = !running;
-  $('continue').hidden = !state.lastScheduled;
-  if (state.lastScheduled) $('continue').textContent = `after the last one, ${fmtShort(state.lastScheduled)}`;
-  const start = startTime(), last = (start ?? Date.now() / 1000) + (n - 1) * period();
-  $('plan').textContent = running ? '' : !state.selected.length ? 'Tick the datasets'
-    : now || !n || !(period() > 0) ? '' : `${start ? fmtShort(start) : 'now'}${n > 1 ? ` → ${fmtShort(last)}` : ''}`;
+  for (const b of document.querySelectorAll('.card button')) b.disabled = running || (!canPost && b.dataset.act !== 'remove');
+  const times = k => `${state.startSet ? fmtShort(startTime()) : 'now'}${k > 1 ? ` → ${fmtShort((startTime() ?? Date.now() / 1000) + (k - 1) * period())}` : ''}`;
+  $('plan').textContent = running ? '' : !state.selected.length ? 'Tick the datasets' : now || !n || !(period() > 0) ? '' : times(shown || n);
 }
 
-$('form').addEventListener('input', e => {
-  if (e.target === $('start')) state.startSet = !!$('start').value;   // cleared: now again
-  renderForm();
-  savePrefs();
-});
-$('start').addEventListener('blur', followClock);
+$('form').addEventListener('input', () => { renderForm(); savePrefs(); });
 $('ds-list').addEventListener('change', () => { state.selected = checkedValues($('ds-list')); renderForm(); savePrefs(); });
-$('continue').addEventListener('click', () => { state.startSet = true; setStart(state.lastScheduled + period()); renderForm(); });
-$('form').addEventListener('submit', e => { e.preventDefault(); run(e.submitter === $('dry')); });
+$('form').addEventListener('submit', e => {
+  e.preventDefault();
+  const dry = e.submitter === $('dry');
+  $('cards').innerHTML = '';
+  run({ names: state.selected, options: readFields(state.spec) }, { dry });
+});
+$('post-shown').addEventListener('click', () => {
+  if ($('form').reportValidity()) run({ files: unposted().map(c => c.dataset.file) });
+});
 $('stop').addEventListener('click', () => state.aborter?.abort());
 
-// ---------------------------------------------------------------- making the posts
+// ---------------------------------------------------------------- the memes
 
-function addCard(p, dry) {
+function addCard(p) {
   const el = document.createElement('article');
   el.className = 'card';
-  const when = p.publish_at ? `${dry ? 'would be published' : 'postponed to'} ${fmtShort(p.publish_at)}` : dry ? 'not posted' : 'published';
-  el.innerHTML = `<div class="card-head"><b>${p.n}</b> ${p.url ? `<a href="${safeUrl(p.url)}" ${NEW_TAB}>${esc(when)}</a>` : esc(when)}</div>` +
+  el.dataset.file = p.file;
+  el.innerHTML = `<div class="card-head"><b>${p.n}</b> <span class="when">not posted</span></div>` +
     `<a href="${esc(p.image)}" ${NEW_TAB} title="Open full size"><img src="${esc(p.image)}" alt="the meme"></a>` +
+    `<div class="card-head acts"><button type="button" data-act="now" title="Publish this meme right now">Post</button>` +
+    `<button type="button" data-act="postpone" title="Postpone this meme to the Start time; the start then moves on by the period">Postpone</button>` +
+    `<button type="button" data-act="remove" class="ghost end" title="Don't post this one: take it off the list">✕</button></div>` +
     `<ul class="sources">${p.sources.map((s, i) => `<li><a href="${safeUrl(s)}" ${NEW_TAB}>${i ? 'donor' : 'base'}</a></li>`).join('')}</ul>`;
   $('cards').append(el);
+  return el;
 }
 
-async function run(dry) {
+function showPosted(card, p) {
+  card.classList.add('posted');
+  card.querySelector('.when').innerHTML = `<a href="${safeUrl(p.url)}" ${NEW_TAB}>✓ ${p.publish_at ? `postponed to ${fmtShort(p.publish_at)}` : 'published'}</a>`;
+  card.querySelector('.acts').remove();
+}
+
+$('cards').addEventListener('click', e => {
+  const card = e.target.closest('.card'), act = e.target.closest('button')?.dataset.act;
+  if (!act || state.aborter) return;
+  if (act === 'remove') { card.remove(); renderForm(); }
+  else if ($('form').reportValidity()) run({ files: [card.dataset.file] }, { now: act === 'now' });
+});
+
+// ---------------------------------------------------------------- making and posting
+
+// what: {names, options} to make new memes, or {files} to post shown ones.
+async function run(what, { dry = false, now = $('now').checked } = {}) {
   if (state.aborter) return;
   state.aborter = new AbortController();
-  const plan = { count: Number($('count').value), now: $('now').checked, info: $('info').checked, dry,
-                 ...(!$('now').checked && { start: startTime(), period: period() }) };
+  const plan = { count: Number($('count').value), now, info: $('info').checked, dry, start: startTime(), period: period() };
+  const total = what.files?.length ?? plan.count;
   let made = 0;
-  const soFar = () => made ? ` ${plural(made, dry ? 'meme' : 'post')} of ${plan.count} made.` : '';
-  $('cards').innerHTML = '';
+  const unit = dry ? 'meme' : 'post', soFar = () => total > 1 && made ? ` ${plural(made, unit)} of ${total} made.` : '';
   $('empty').hidden = true;
   renderForm();
   showStatus('Starting…', { progress: 'busy' });
   try {
     const res = await fetch('/api/run', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: state.aborter.signal,
-      body: JSON.stringify({ names: state.selected, options: readFields(state.spec), plan }),
+      body: JSON.stringify({ ...what, plan }),
     });
     if (!res.ok) throw new Error(`server returned ${res.status}`);
     let finished = false;
     for await (const m of ndjson(res)) {
-      if (m.type === 'status') showStatus(m.text, { progress: made ? made / plan.count : 'busy' });
-      else if (m.type === 'post') { made++; addCard(m, dry); }
+      if (m.type === 'status') showStatus(m.text, { progress: made ? made / total : 'busy' });
+      else if (m.type === 'post') {
+        made++;
+        const card = document.querySelector(`.card[data-file="${CSS.escape(m.file)}"]`) || addCard(m);
+        if (m.url) showPosted(card, m);
+        if (m.publish_at) setStart(m.next_start);
+        renderForm();
+      }
       else if (m.type === 'error') throw new Error(m.message);
       else if (m.type === 'result') finished = true;
     }
     if (!finished) throw new Error('the server stopped answering');
-    showStatus(dry ? `Made ${plural(made, 'meme')}, posted nothing` : plan.now ? `Published ${plural(made, 'post')}`
+    showStatus(dry ? `Made ${plural(made, 'meme')}: post the ones you like` : now ? `Published ${plural(made, 'post')}`
       : `Created ${plural(made, 'postponed post')}`);
   } catch (err) {
-    if (err.name === 'AbortError') showStatus(`Stopped.${soFar()}${dry ? '' : ' One more may still come: the one being made.'}`);
+    if (err.name === 'AbortError') showStatus(`Stopped.${soFar()}${dry ? '' : ' One more may still come: the one being posted.'}`);
     else showStatus(`${err.message}.${soFar()}`, { error: true });
   } finally {
     state.aborter = null;
@@ -153,7 +212,7 @@ function savePrefs() {
 
 async function refresh() {
   const s = await api('/api/state');
-  Object.assign(state, { spec: s.options, key: s.key, lastScheduled: s.last_scheduled, appId: s.app_id, groupId: s.group_id });
+  Object.assign(state, { spec: s.options, key: s.key, nextStart: s.next_start, appId: s.app_id, groupId: s.group_id });
   $('count').max = s.max_posts;
   renderKey();
 }
@@ -173,7 +232,6 @@ async function refresh() {
   if (prefs.count) $('count').value = prefs.count;
   if (prefs.period) $('period').value = prefs.period;
   $('info').checked = prefs.addInfo ?? true;
-  followClock();
-  renderForm();
+  setStart(state.nextStart);
   if (inVk) { await getKey(); renderForm(); }
 })();

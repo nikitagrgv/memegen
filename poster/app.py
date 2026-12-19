@@ -69,7 +69,12 @@ class Handler(AppHandler):
         if path == "/api/state":
             return self.send_json(200, {"options": bake.options_spec(), "key": key_state(), "app_id": APP_ID,
                                         "group_id": vk_post.GROUP_ID, "max_posts": process.MAX_POSTS,
-                                        "last_scheduled": process.last_scheduled()})
+                                        "next_start": process.next_start()})
+        if path == "/api/last_postponed":
+            try:
+                return self.send_json(200, {"at": process.last_postponed()})
+            except vk_client.VKError as e:
+                return self.send_json(502, {"error": str(e)})
         if path.startswith("/output/"):
             file = memes.served_image(path)
             return file is not None and self.send_file(file, cache=True)
@@ -86,15 +91,17 @@ class Handler(AppHandler):
         return False
 
     def _run(self, req: dict) -> None:
-        """{"names": [datasets], "options": {bake options}, "plan": see process.check_plan()}
-        → "status" and "post" lines, then "result" or "error"."""
+        """{"plan": see process.check_plan()} and what to post: {"names": [datasets], "options": {bake options}} for
+        new memes, or {"files": [memes in output/]} → "status" and "post" lines, then "result" or "error"."""
         if not RUNNING.acquire(blocking=False):
             return self.emit(type="error", message="Already making posts (in another tab?)")
         try:
-            n = process.run(req.get("names"), req.get("options"), process.check_plan(req.get("plan") or {}),
-                            status=lambda text: self.emit(type="status", text=text),
-                            done=lambda **post: self.emit(type="post", **post))
-            self.emit(type="result", posts=n, last_scheduled=process.last_scheduled())
+            plan = process.check_plan(req.get("plan") or {})
+            hear = {"status": lambda text: self.emit(type="status", text=text),
+                    "done": lambda **post: self.emit(type="post", **post)}
+            n = process.post_made(req["files"], plan, **hear) if "files" in req else \
+                process.run(req.get("names"), req.get("options"), plan, **hear)
+            self.emit(type="result", posts=n)
         except (ValueError, FileNotFoundError, vk_client.VKError) as e:
             self.emit(type="error", message=str(e))
         finally:
