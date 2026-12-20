@@ -81,8 +81,8 @@ DUP_MIN = 8  # posts are duplicates when their text is the same, and at least th
 # name: (default, min, max, label, help), in the order the options apply; min and max are None for on/off options
 OPTIONS = {
     "skip_watermarks": (True, None, None, "Skip watermarks and noise",
-                        "Text blocks with a group's or an author's name (any with @, ТГ:, ТГК:, vk.com or vk.ru), and those of only "
-                        "numbers and single letters (likes, dates: “54 4,4K 51,2K”), are neither replaced nor used as donors, and "
+                        "Text blocks with a group's or an author's name (any with @, ТГ:, ТГК:, vk.com or vk.ru), and those that are "
+                        "just likes, dates or times (“54 4,4K 51,2K”, “8 июля 2020, 13:07”), are neither replaced nor used as donors, and "
                         "aren't counted by the limits below. A post with no other text is left out"),
     "min_area": (0.5, 0.0, 100.0, "Min block area, %",
                  "Text blocks that cover less of the image than this are neither replaced nor used as donors, and aren't "
