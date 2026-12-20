@@ -266,6 +266,30 @@ class RandomMeme(Base):
             b.random_donor(0, 2)
 
 
+    def test_donors_from_another_bake(self):
+        self.dataset("ds", [(post(i), entry(caption(100, f"Текст номер {i}"), *[caption(250 * k, f"Ещё {k}.{i}") for k in range(1, 1 + i % 3)]))
+                            for i in range(1, 10)])
+        b, d = (bake.Bake(bake.bake(["ds"], o)["path"]) for o in ({"max_blocks": 1}, {"min_blocks": 2}))
+        self.assertEqual((len(b), len(d)), (3, 6))
+        for seed in range(20):
+            base, donors = b.random_meme(random.Random(seed), donors_from=d)
+            self.assertEqual((b.block_count(base), len(donors)), (1, 1))
+            self.assertLess(donors[0][1], d.block_count(donors[0][0]))
+        # the base is in both bakes, under different numbers: it's no donor for itself
+        all_, d = bake.Bake(bake.bake(["ds"])["path"]), d
+        for seed in range(50):
+            base, donors = all_.random_meme(random.Random(seed), donors_from=d)
+            self.assertNotIn(all_.entry(base)["key"], [d.entry(p)["key"] for p, _ in donors])
+            self.assertEqual(len({p for p, _ in donors}), len(donors))
+
+    def test_find(self):
+        self.dataset("ds", [(post(i), entry(caption(100, f"Текст номер {i}"))) for i in (5, 7)])
+        b = bake.Bake(bake.bake(["ds"])["path"])
+        for i in range(2):
+            self.assertEqual(b.find(b.entry(i)["owner_id"], b.entry(i)["id"]), i)
+        self.assertIsNone(b.find(-1, 6))
+
+
 class FileFormat(Base):
     def test_the_index_is_read_without_the_posts(self):
         self.dataset("ds", [(post(i), entry(caption(100, f"Текст номер {i}"))) for i in range(1, 4)])

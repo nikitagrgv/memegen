@@ -10,6 +10,9 @@ this file: no datasets, no annotations, no settings.
     meme = compose.make_meme(base_img, entries[0], list(range(len(donors))),
                              [(img, e, j) for img, e, (_, j) in zip(donor_imgs, entries[1:], donors)])
 
+Base posts and donors may come from two bakes, e.g. of the same datasets with other options:
+    base, donors = b.random_meme(donors_from=d)   # the donors are numbered as in d
+
 A post is baked when it passes the annotator's validation (settings.py, annotations.check()) and the
 bake options (OPTIONS). Only its text blocks are kept, without watermarks (watermark.py) and too small or too
 big ones, numbered 0.. top to bottom as in the annotations: every block of a baked post is one to replace,
@@ -114,25 +117,29 @@ def options_spec(options: dict = OPTIONS) -> dict:
             for k, (d, lo, hi, label, hlp) in options.items()}
 
 
+def check_value(options: dict, name: str, v):
+    """The value for one of OPTIONS, or of others described the same way; ValueError for an unknown option or a bad value."""
+    if name not in options:
+        raise ValueError(f"Unknown option {name!r}")
+    default, lo, hi, label, _ = options[name]
+    if isinstance(default, bool):
+        if not isinstance(v, bool):
+            raise ValueError(f"{label} must be on or off")
+        return v
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        raise ValueError(f"{label} must be a number")
+    if isinstance(default, int) and not float(v).is_integer():
+        raise ValueError(f"{label} must be a whole number")
+    if not lo <= v <= hi:
+        raise ValueError(f"{label} must be from {lo} to {hi}")
+    return type(default)(v)
+
+
 def check_options(values: dict | None) -> dict:
     """All the options, defaults for those not given; ValueError for an unknown option or a bad value."""
     out = {k: s[0] for k, s in OPTIONS.items()}
     for k, v in (values or {}).items():
-        if k not in OPTIONS:
-            raise ValueError(f"Unknown bake option {k!r}")
-        default, lo, hi, label, _ = OPTIONS[k]
-        if isinstance(default, bool):
-            if not isinstance(v, bool):
-                raise ValueError(f"{label} must be on or off")
-            out[k] = v
-            continue
-        if isinstance(v, bool) or not isinstance(v, (int, float)):
-            raise ValueError(f"{label} must be a number")
-        if isinstance(default, int) and not float(v).is_integer():
-            raise ValueError(f"{label} must be a whole number")
-        if not lo <= v <= hi:
-            raise ValueError(f"{label} must be from {lo} to {hi}")
-        out[k] = type(default)(v)
+        out[k] = check_value(OPTIONS, k, v)
     for lo, hi in (("min_area", "max_area"), ("min_chars", "max_chars"), ("min_blocks", "max_blocks")):
         if out[lo] > out[hi]:
             raise ValueError(f"{OPTIONS[lo][3]} is more than {OPTIONS[hi][3].lower()}")
@@ -371,6 +378,7 @@ class Bake:
         if (n and (np.diff(self.offsets) <= 0).any()) or self.offsets[-1] != data_len \
                 or (np.diff(self.first_block) <= 0).any() or self.first_block[-1] != m:
             raise ValueError("Broken bake file: bad index")
+        self._numbers: dict[tuple[int, int], int] | None = None  # see find()
         self._shape = np.log(np.maximum(self.sizes[:, 0], 1) / np.maximum(self.sizes[:, 1], 1))
 
     def __len__(self) -> int:
@@ -382,6 +390,15 @@ class Bake:
 
     def block_count(self, i: int) -> int:
         return int(self.first_block[i + 1] - self.first_block[i])
+
+    def find(self, owner_id: int, post_id: int) -> int | None:
+        """The number of this post in the bake, None if it isn't there. The first call reads all posts."""
+        if self._numbers is None:
+            with open(self.path, "rb") as f:
+                f.seek(self.data_at)
+                data = f.read()
+            self._numbers = {RECORD.unpack_from(data, at)[:2]: i for i, at in enumerate(self.offsets[:-1])}
+        return self._numbers.get((owner_id, post_id))
 
     def entry(self, i: int) -> dict:
         """Post i, an entry as compose.make_meme takes it:
@@ -424,38 +441,47 @@ class Bake:
 
     # ------------------------------------------------------------ picking by dice (only the index is needed)
 
-    def random_meme(self, rng: random.Random | None = None) -> tuple[int, list[tuple[int, int]]]:
+    def random_meme(self, rng: random.Random | None = None,
+                    donors_from: Bake | None = None) -> tuple[int, list[tuple[int, int]]]:
         """A random base post and, for each of its blocks, a donor (post, block): of another post (each
-        donor a different one, while there are enough), its block of a shape similar to the base block's."""
+        donor a different one, while there are enough), its block of a shape similar to the base block's.
+        donors_from: the bake to take the donors from, if not this one."""
         rng = rng or random
         if not len(self):
             raise ValueError("The bake has no posts")
         base = rng.randrange(len(self))
         donors, taken = [], set()
         for b in range(self.first_block[base], self.first_block[base + 1]):
-            donors.append(self.random_donor(base, int(b - self.first_block[base]), taken, rng))
+            donors.append(self.random_donor(base, int(b - self.first_block[base]), taken, rng, donors_from))
             taken.add(donors[-1][0])
         return base, donors
 
-    def random_donor(self, base: int, block: int, taken=(), rng: random.Random | None = None) -> tuple[int, int]:
+    def random_donor(self, base: int, block: int, taken=(), rng: random.Random | None = None,
+                     donors_from: Bake | None = None) -> tuple[int, int]:
         """A donor (post, block) for that block of the base post, not one of the taken posts: among the blocks
         of the most similar shape, as a block is pasted scaled to fit and one of another shape leaves much of
-        the base block bare. A tiny bake may give a taken post, or the base itself."""
-        rng = rng or random
+        the base block bare. A tiny bake may give a taken post, or the base itself. donors_from: the bake to
+        take it from, if not this one; the donor and the taken posts are numbered as there."""
+        rng, pool = rng or random, self if donors_from is None else donors_from
         if not 0 <= base < len(self) or not 0 <= block < self.block_count(base):
             raise IndexError(f"No block {block} of post {base} in the bake")
-        misfit = np.abs(self._shape - self._shape[self.first_block[base] + block])
-        for leave_out in ({base, *taken}, {base}, set()):
+        if pool is self:
+            itself = {base}
+        else:
+            e = self.entry(base)
+            itself = {pool.find(e["owner_id"], e["id"])} - {None}
+        misfit = np.abs(pool._shape - self._shape[self.first_block[base] + block])
+        for leave_out in (itself | set(taken), itself, set()):
             m = misfit.copy()
             for p in leave_out:
-                m[self.first_block[p]:self.first_block[p + 1]] = np.inf
+                m[pool.first_block[p]:pool.first_block[p + 1]] = np.inf
             n = int(np.isfinite(m).sum())
             if n:
                 break
         k = min(n, max(FIT_MIN, math.ceil(n * FIT_SHARE)))
         b = int(rng.choice(np.argpartition(m, k - 1)[:k]))
-        post = int(np.searchsorted(self.first_block, b, "right") - 1)
-        return post, b - int(self.first_block[post])
+        post = int(np.searchsorted(pool.first_block, b, "right") - 1)
+        return post, b - int(pool.first_block[post])
 
 
 # ---------------------------------------------------------------- the bakes kept

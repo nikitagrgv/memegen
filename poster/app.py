@@ -17,7 +17,7 @@ The certificate, secret/localhost.pem, is made with (Git Bash, in the project's 
         -keyout secret/key.tmp -out secret/cert.tmp &&
         cat secret/key.tmp secret/cert.tmp > secret/localhost.pem && rm secret/key.tmp secret/cert.tmp
 
-The posting itself is in process.py.
+The posting itself is in process.py, the page's settings in prefs.py.
 """
 import argparse
 import json
@@ -29,18 +29,18 @@ import webbrowser
 from pathlib import Path
 
 import bake
-import compose
 import imgutil
 import memes
 import vk_client
 import vk_post
-from poster import process
+from poster import prefs, process
 from webui.server import AppHandler, Server
 
 CERT_FILE = vk_post.SECRET / "localhost.pem"
 APP_ID = 54895478
 HTTPS_PORT, HTTP_PORT = 10888, 10889
-RUNNING = threading.Lock()  # one run at a time, whatever the number of tabs
+# One at a time of each, whatever the number of tabs: memes can be made while others are being posted
+MAKING, POSTING = threading.Lock(), threading.Lock()
 
 
 class PosterServer(Server):
@@ -68,10 +68,10 @@ class Handler(AppHandler):
 
     def get(self, path, query):
         if path == "/api/state":
-            return self.send_json(200, {"options": bake.options_spec(), "margin": bake.options_spec(compose.MARGIN),
-                                        "key": key_state(), "app_id": APP_ID,
-                                        "group_id": vk_post.GROUP_ID, "max_posts": process.MAX_POSTS,
-                                        "next_start": process.next_start()})
+            return self.send_json(200, {"spec": {group: bake.options_spec(s) for group, s in prefs.SPEC.items()},
+                                        "prefs": prefs.load(), "key": key_state(), "app_id": APP_ID,
+                                        "group_id": vk_post.GROUP_ID, "next_start": process.next_start(),
+                                        "last_post": process.last_post})
         if path == "/api/last_postponed":
             try:
                 return self.send_json(200, {"at": process.last_postponed()})
@@ -95,26 +95,37 @@ class Handler(AppHandler):
                 return self.send_json(200, save_token(body))
             except ValueError as e:
                 return self.send_json(400, {"error": str(e)})
-        if path == "/api/run":
-            return self.stream(self._run, body)
+        if path == "/api/prefs":
+            try:
+                return self.send_json(200, prefs.save(body))
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
+        if path == "/api/make":
+            return self.stream(self._make, body)
+        if path == "/api/post":  # {"file": a meme in output/, "plan": see process.check_plan()}
+            try:
+                with POSTING:
+                    return self.send_json(200, process.post(body.get("file"), process.check_plan(body.get("plan") or {})))
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
+            except vk_client.VKError as e:
+                return self.send_json(502, {"error": str(e)})
         return False
 
-    def _run(self, req: dict) -> None:
-        """{"plan": see process.check_plan()} and what to post: {"names": [datasets], "options": {bake options},
-        "margin": {compose.MARGIN}} for new memes, or {"files": [memes in output/]} → "status" and "post" lines, then "result" or "error"."""
-        if not RUNNING.acquire(blocking=False):
-            return self.emit(type="error", message="Already making posts (in another tab?)")
+    def _make(self, req: dict) -> None:
+        """{"names": [datasets], "base": {bake options for base posts}, "donors": {bake options for text donors},
+        "margin": {compose.MARGIN}, "count"} → "status" and "meme" lines, then "result" or "error"."""
+        if not MAKING.acquire(blocking=False):
+            return self.emit(type="error", message="Already making memes (in another tab?)")
         try:
-            plan = process.check_plan(req.get("plan") or {})
-            hear = {"status": lambda text: self.emit(type="status", text=text),
-                    "done": lambda **post: self.emit(type="post", **post)}
-            n = process.post_made(req["files"], plan, **hear) if "files" in req else \
-                process.run(req.get("names"), req.get("options"), plan, req.get("margin"), **hear)
-            self.emit(type="result", posts=n)
-        except (ValueError, FileNotFoundError, vk_client.VKError) as e:
+            n = process.make(req.get("names"), req.get("base"), req.get("donors"), req.get("margin"), req.get("count"),
+                             status=lambda text: self.emit(type="status", text=text),
+                             done=lambda **meme: self.emit(type="meme", **meme))
+            self.emit(type="result", memes=n)
+        except (ValueError, FileNotFoundError) as e:
             self.emit(type="error", message=str(e))
         finally:
-            RUNNING.release()
+            MAKING.release()
 
 
 def key_state() -> dict:

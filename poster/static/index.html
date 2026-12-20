@@ -10,42 +10,75 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="row">
-    <div class="field ds-multi">
-      <span>Datasets to make memes from</span>
-      <div id="ds-list" class="ds-list"></div>
+  <div class="row controls">
+    <button id="run" form="form" type="submit" class="primary big" title="Make new memes and put each into the queue right away" disabled></button>
+    <button id="dry" form="form" type="submit" class="big" title="Make new memes and show them here without posting: then post the ones you like" disabled></button>
+    <button id="stop" type="button" class="primary stop big" title="Make no more memes. Those in the queue are still posted" hidden>Stop making</button>
+    <button id="post-shown" type="button" class="primary big" title="Put the memes shown below that aren't posted yet into the queue, in this order" hidden></button>
+    <span id="plan" class="muted"></span>
+    <div id="status" class="status" hidden>
+      <div class="bar" id="bar"><div id="bar-fill"></div></div>
+      <span id="status-text"></span>
     </div>
     <span id="key" class="key muted"></span>
   </div>
-  <form id="form">
-    <div class="row controls"><span id="options" class="options"></span><span id="margin" class="options"></span></div>
-    <div class="row controls posting">
-      <label title="How many posts to make, each with its own random meme">Posts <input id="count" type="number" min="1" step="1" value="10" required></label>
-      <label title="When the next postponed post is published. After each one it moves on by the period, and it's remembered. Never in the past: then it's the current time (a post has to be a little ahead, so in about 2 minutes)">Start
-        <input id="start" type="datetime-local"></label>
-      <button id="start-now" type="button" class="ghost" title="Start at the current time">now</button>
-      <button id="start-last" type="button" class="ghost" title="Start one period after the last postponed post the group has in VK, made here or by hand">after last postponed</button>
-      <label title="Time from one post to the next">Every <input id="period" type="number" min="0.05" step="any" value="1" required> h</label>
-      <label title="Wait at least this long between making posts, postponed or not, so VK doesn't take it for spam. It doesn't change when postponed posts are published">Delay <input id="delay" type="number" min="0" max="3600" step="any" value="0" required> s</label>
-      <label class="check" title="Put postponed posts into the gaps in the group's schedule first, where posts were deleted: between neighbor posts about two periods (“Every”) apart or more. The rest go from the Start on"><input id="fill" type="checkbox"> fill gaps</label>
-      <label class="check" title="Publish all the posts at once, right now, instead of postponing them"><input id="now" type="checkbox"> post immediately</label>
-      <label class="check" title="The post's text: links to the original posts, the base first, then the text donors"><input id="info" type="checkbox" checked> add info</label>
-    </div>
-    <div class="row controls">
-      <button id="run" type="submit" class="primary big" disabled></button>
-      <button id="dry" type="submit" class="big" title="Make new memes and show them here without posting: then post the ones you like" disabled></button>
-      <button id="post-shown" type="button" class="primary big" title="Post the memes shown below that aren't posted yet, in this order" hidden></button>
-      <button id="stop" type="button" class="primary stop big" title="Stop after the post being made now" hidden>Stop</button>
-      <span id="plan" class="muted"></span>
-      <div id="status" class="status" hidden>
-        <div class="bar" id="bar"><div id="bar-fill"></div></div>
-        <span id="status-text"></span>
-      </div>
-    </div>
-  </form>
+  <div id="queue-row" class="row queue-row" hidden>
+    <b title="Memes are posted one at a time, in this order. Meanwhile others can be made. Keep this page open: the queue is only here">Queue</b>
+    <div id="queue" class="queue"></div>
+    <span id="queue-note" class="muted"></span>
+    <button id="queue-retry" type="button" hidden>Try again</button>
+    <button id="queue-clear" type="button" class="ghost" title="Take all the memes that aren't posted yet off the queue" hidden>Clear</button>
+  </div>
 </header>
 
 <main>
+  <!-- data-set: the setting a field is for, <group>.<name> in poster/prefs.py, which has the limits and the hints -->
+  <form id="form" class="settings">
+    <section class="panel wide">
+      <h2>Datasets</h2>
+      <div id="ds-list" class="ds-list"></div>
+      <div class="checks">
+        <label class="check"><input type="checkbox" data-set="both.skip_watermarks"> Skip watermarks</label>
+        <label class="check"><input type="checkbox" data-set="both.skip_duplicates"> Skip duplicates</label>
+        <label class="check"><input type="checkbox" data-set="both.debug"> Debug data</label>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Base <small>posts whose text is covered</small></h2>
+      <div class="opt"><span>Text blocks</span><span><input type="number" data-set="base.min_blocks"> – <input type="number" data-set="base.max_blocks"></span></div>
+      <div class="opt"><span>Characters</span><span><input type="number" data-set="base.min_chars"> – <input type="number" data-set="base.max_chars"></span></div>
+      <div class="opt"><span>Block area, %</span><span><input type="number" data-set="base.min_area"> – <input type="number" data-set="base.max_area"></span></div>
+    </section>
+
+    <section class="panel">
+      <h2>Text donors <small>posts the new text is cut from</small></h2>
+      <div class="opt"><span>Text blocks</span><span><input type="number" data-set="donors.min_blocks"> – <input type="number" data-set="donors.max_blocks"></span></div>
+      <div class="opt"><span>Characters</span><span><input type="number" data-set="donors.min_chars"> – <input type="number" data-set="donors.max_chars"></span></div>
+      <div class="opt"><span>Block area, %</span><span><input type="number" data-set="donors.min_area"> – <input type="number" data-set="donors.max_area"></span></div>
+      <div class="opt"><span>Text margin, px</span><input type="number" data-set="margin.margin_px"></div>
+      <div class="opt"><span>+ % of image</span><input type="number" data-set="margin.margin_image"></div>
+      <div class="opt"><span>+ % of text block</span><input type="number" data-set="margin.margin_block"></div>
+    </section>
+
+    <section class="panel">
+      <h2>Posting</h2>
+      <div class="opt"><span>New memes</span><input id="count" type="number" data-set="posting.count"></div>
+      <div class="opt" title="When the next postponed post is published. After each one it moves on by the period, and it's remembered. Never in the past: then it's the current time (a post has to be a little ahead, so in about 2 minutes)">
+        <span>Start</span><input id="start" type="datetime-local" aria-label="Start"></div>
+      <div class="opt sub"><span></span><span>
+        <button id="start-now" type="button" class="ghost" title="Start at the current time">now</button>
+        <button id="start-last" type="button" class="ghost" title="Start one period after the last postponed post the group has in VK, made here or by hand">after last postponed</button></span></div>
+      <div class="opt"><span>Post every, h</span><input id="period" type="number" data-set="posting.period"></div>
+      <div class="opt"><span>Delay between posts, s</span><input id="delay" type="number" data-set="posting.delay"></div>
+      <div class="checks">
+        <label class="check"><input id="fill" type="checkbox" data-set="posting.fill"> Fill gaps</label>
+        <label class="check"><input id="info" type="checkbox" data-set="posting.info"> Add info</label>
+        <label class="check" title="Publish the posts right now instead of postponing them"><input id="now" type="checkbox"> Post immediately</label>
+      </div>
+    </section>
+  </form>
+
   <p id="empty" class="hint">The memes will be shown here. Keep this page open while they're being made or posted.</p>
   <section id="cards" class="cards"></section>
 </main>

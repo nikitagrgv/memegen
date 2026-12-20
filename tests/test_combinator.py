@@ -68,7 +68,7 @@ class Create(Base):
                         "margin": {"margin_px": 5}})
         self.assertTrue((memes.OUTPUT / r["file"]).is_file())
         recipe = json.loads((memes.OUTPUT / r["file"]).with_suffix(".json").read_text("utf-8"))
-        self.assertEqual(recipe["bake"], key)
+        self.assertEqual((recipe["bake"], recipe["donor_bake"]), (key, key))
         self.assertEqual(recipe["base"], {"post": 0, "dataset": "ds", "key": "-1_1", "blocks": [0, 1]})
         self.assertEqual([d["key"] for d in recipe["donors"]], ["-1_2", "-1_3"])
         self.assertEqual(recipe["margin"], {"margin_px": 5, "margin_image": 0, "margin_block": 0})
@@ -77,6 +77,17 @@ class Create(Base):
             with self.subTest(bad=bad), self.assertRaises((ValueError, IndexError)):
                 app.create({"bake": key, "base": 0, "blocks": [0, 1],
                             "donors": [{"post": 1, "block": 0}, {"post": 2, "block": 0}], **bad})
+
+    def test_donors_of_another_bake(self):
+        items = [(post(1), entry(caption(100, "Первый текст"))), (post(2), entry(caption(300, "Второй текст"), caption(500, "Третий текст")))]
+        datasets.save("ds", {"owner_id": -1}, [p for p, _ in items])
+        annotations.save("ds", {annotations.key(p): e for p, e in items}, {})
+        one, two = (bake.load(bake.bake(["ds"], o)["key"]) for o in ({"max_blocks": 1}, {"min_blocks": 2}))
+        recipe = memes.create(one, 0, [0], [(0, 1)], donors_from=two)["recipe"]
+        self.assertEqual((recipe["bake"], recipe["donor_bake"]), (one.key, two.key))
+        self.assertEqual((recipe["base"]["key"], recipe["donors"][0]["key"]), ("-1_1", "-1_2"))
+        with self.assertRaises(ValueError):
+            memes.create(one, 0, [0], [(0, 1)])  # the first bake's post has one block
 
 
 if __name__ == "__main__":

@@ -23,7 +23,7 @@ Each is a local web page; start it with its `run_*.bat` / `run_*.sh` (or `python
 | collector  | 8765 | Fetches a group's wall (or a period of it) into a named dataset, and shows its posts |
 | annotator  | 8766 | Downloads the images of posts with exactly one image and finds the text blocks on them (boxes right around the letters), for one or more datasets at a time, in a chosen order (newest, most liked, random etc.); shows the boxes and why posts aren't used; validation settings (max text blocks, max text area etc.) |
 | combinator | 8767 | Bakes the usable posts of one or more datasets into one file (options: watermarks, text block area, characters per text block, text blocks per post, duplicates, debug data); then takes a base post and one text donor per text block of it from that file, by hand or 🎲, and creates the meme (option: how much margin to cut out around the donors' text). Lists the baked files, to use, download or delete |
-| poster     | 10889 | Makes a series of random memes from the chosen datasets (with the combinator's options) and posts them to the VK community: postponed, one every so often (optionally into the gaps left by deleted posts first), or right away; optionally with links to the original posts |
+| poster     | 10889 | Makes random memes from the chosen datasets (with the combinator's options, separate for base posts and text donors) and posts them to the VK community: postponed, one every so often (optionally into the gaps left by deleted posts first), or right away; optionally with links to the original posts. What's to be posted waits in a queue, so more memes can be made meanwhile |
 
 The order: collect → annotate → bake & combine, or post. A baked file is all a server needs to make memes: copy it from
 `baked/` and read it with `bake.Bake` (`random_meme()`, `entry()`; see bake.py).
@@ -49,6 +49,7 @@ baked/<key>.bake                       combinator: posts baked for making memes 
 output/                                memes from the combinator and the poster, each with a .json recipe (memes.py)
 output/posts.jsonl                     what the poster posted, and when it's published
 data/poster.json                       when the poster's next postponed post is due
+data/poster_prefs.json                 the poster's settings that differ from the defaults (poster/prefs.py)
 ```
 
 The module docstrings describe the formats. Scripts can use `datasets`, `annotations`, `settings`,

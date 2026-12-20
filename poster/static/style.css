@@ -1,9 +1,39 @@
 /* Poster's own look; the shared parts are in /base.css (webui/static). */
 :root { --page: 1400px; }
-.key { align-self: center; }
+.key { margin-left: auto; }
 .key.bad { color: var(--err); }
-.posting input[type=number] { width: 80px; }
-.posting label { cursor: help; }
+
+/* settings */
+.settings { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; font-size: 14px; }
+@media (max-width: 960px) { .settings { grid-template-columns: 1fr 1fr; } .settings .panel:last-child { grid-column: 1 / -1; } }
+@media (max-width: 620px) { .settings { grid-template-columns: 1fr; } }
+.panel { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.panel.wide { grid-column: 1 / -1; }
+.panel h2 { margin: 0; font-size: 15px; }
+.panel h2 small { margin-left: 6px; font-size: 12.5px; font-weight: 400; color: var(--muted); }
+.opt { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; min-height: 33px; color: var(--muted); cursor: help; }
+.opt.sub { min-height: 0; margin-top: -4px; }
+.opt input[type=number] { width: 72px; }
+.opt input[type=datetime-local] { background: var(--input); border: 1px solid var(--border); border-radius: 7px; padding: 4px 8px; }
+.opt input:invalid { border-color: var(--err); }
+.opt input:disabled { opacity: .5; }
+.checks { display: flex; flex-wrap: wrap; gap: 6px 16px; padding-top: 2px; }
+.checks .check { padding-bottom: 0; font-size: 14px; }
+
+/* the queue */
+.queue-row { flex-wrap: nowrap; align-items: center; font-size: 13px; }
+.queue { display: flex; gap: 8px; overflow-x: auto; min-width: 0; padding: 2px; }
+.queue:empty { display: none; }
+.queued-meme { flex: none; display: flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 8px; padding: 3px 4px 3px 3px; background: var(--input); color: var(--muted); white-space: nowrap; }
+.queued-meme img { display: block; height: 40px; max-width: 70px; object-fit: cover; border-radius: 5px; }
+.queued-meme.posting { border-color: var(--accent); color: var(--text); }
+.queued-meme.failed { border-color: var(--err); color: var(--err); }
+.queued-meme button { border: none; padding: 2px 6px; }
+#queue-note { flex: 1 1 160px; min-width: 120px; }
+#queue-note.error { color: var(--err); overflow-wrap: anywhere; }
+#queue-retry, #queue-clear { flex: none; }
+
 .card img { width: 100%; border-radius: 8px; display: block; }
 .sources { margin: 0; padding-left: 18px; font-size: 13px; }
 .card.posted { border-color: var(--ok); }
+.card.queued { border-color: var(--accent); }
