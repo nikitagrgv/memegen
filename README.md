@@ -28,6 +28,17 @@ Each is a local web page; start it with its `run_*.bat` / `run_*.sh` (or `python
 The order: collect → annotate → bake & combine, or post. A baked file is all a server needs to make memes: copy it from
 `baked/` and read it with `bake.Bake` (`random_meme()`, `entry()`; see bake.py).
 
+## Banning a base
+
+A post whose picture is no good as a base can be blacklisted, by its link or by a meme made on it:
+
+```
+.venv\Scripts\python blacklist.py http://localhost:10889/output/20261220-101500--1_23.jpg
+```
+
+Neither the poster nor the combinator takes it as a base any more; its text is still used, as a donor.
+The list is `data/base_blacklist.txt`, a post per line: delete the line to allow the post again.
+
 ## Posting to the VK community
 
 The poster needs, once: the community's key in `secret/group_key.txt` (which rights: the top of `vk_post.py`), and
@@ -43,6 +54,7 @@ data/<dataset>/meta.json, posts.json   collector       (datasets.py)
 data/<dataset>/annotations.json        annotator       (annotations.py)
 data/<dataset>/images/                 annotator: images of usable posts, if "keep images on disk" is on
                                        (else the pages and the combinator take them from VK)
+data/base_blacklist.txt                posts never to be used as a base (blacklist.py)
 data/settings.json                     validation settings changed in the annotator (settings.py)
 baked/<key>.bake                       combinator: posts baked for making memes (bake.py); the key is a hash
                                        of the input, so the same input is baked once

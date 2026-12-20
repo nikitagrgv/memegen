@@ -3,12 +3,14 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import cv2
 import numpy as np
 
 import annotations
 import bake
+import blacklist
 import datasets
 import imgutil
 import memes
@@ -88,6 +90,21 @@ class Create(Base):
         self.assertEqual((recipe["base"]["key"], recipe["donors"][0]["key"]), ("-1_1", "-1_2"))
         with self.assertRaises(ValueError):
             memes.create(one, 0, [0], [(0, 1)])  # the first bake's post has one block
+
+
+    def test_blacklisted_base(self):
+        items = [(post(i), entry(caption(100, f"Текст номер {i}"))) for i in (1, 2)]
+        datasets.save("ds", {"owner_id": -1}, [p for p, _ in items])
+        annotations.save("ds", {annotations.key(p): e for p, e in items}, {})
+        b = bake.load(bake.bake(["ds"])["key"])
+        blacklist.add("-1_1")
+        with self.assertRaisesRegex(ValueError, "-1_1 is blacklisted"):
+            memes.create(b, 0, [0], [(1, 0)])
+        self.assertEqual(self.downloads, [])
+        self.assertEqual(memes.create(b, 1, [0], [(0, 0)])["recipe"]["donors"][0]["key"], "-1_1", "fine as a donor")
+        sent = []
+        app.Handler._pool(mock.Mock(send_json=lambda code, body: sent.append(body)), b.key)
+        self.assertEqual([p["no_base"] for p in sent[0]["posts"]], [True, False])
 
 
 if __name__ == "__main__":

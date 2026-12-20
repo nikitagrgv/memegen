@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 import bake
+import blacklist
 import datasets
 import memes
 import vk_client
@@ -132,6 +133,18 @@ class Run(Base):
                                   ({}, {"min_chars": 500, "max_chars": 900}, "^Text donors: No post")):
             with self.assertRaisesRegex(ValueError, why):
                 self.make(1, base, donors)
+
+    def test_blacklisted_posts_are_only_donors(self):
+        for i in range(1, 7):  # of 8
+            blacklist.add(f"-1_{i}")
+        made = self.make(10)  # more than there are bases: those repeat, still no banned ones
+        self.assertEqual({m["sources"][0] for m in made}, {"https://vk.com/wall-1_7", "https://vk.com/wall-1_8"})
+        self.assertEqual(len({m["sources"][0] for m in made[:2]}), 2, "another base while there are such")
+        self.assertTrue({s for m in made for s in m["sources"][1:]} & {f"https://vk.com/wall-1_{i}" for i in range(1, 7)})
+        blacklist.add("-1_7")
+        blacklist.add("-1_8")
+        with self.assertRaisesRegex(ValueError, "blacklisted"):
+            self.make()
 
     def test_bad_count(self):
         for count in (0, 1.5, True, 10_000, None):

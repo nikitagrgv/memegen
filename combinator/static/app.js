@@ -12,7 +12,8 @@ const state = {
   marginSpec: {},     // the margin around the donors' text when a meme is made: the same
   bakes: [],          // the bakes kept in baked/ (their info, newest first)
   bake: null,         // info of the bake the pool is from
-  pool: [],           // its posts: {i, ds, key, owner_id, id, src, w, h, blocks: [{box, text}], date, likes}
+  pool: [],           // its posts: {i, ds, key, owner_id, id, src, w, h, blocks: [{box, text}], date, likes,
+                      // no_base: blacklisted, only good as a donor}
   byRef: new Map(),   // post number in the bake → post
   base: null,         // the base post's number
   keep: new Set(),    // base text blocks (block ids) kept as they are
@@ -23,6 +24,7 @@ const refOf = p => p.i;
 const rnd = arr => arr[Math.floor(Math.random() * arr.length)];
 const blockIds = p => p.blocks.map((_, i) => i);   // every block of a baked post is a text block
 const replaced = () => { const b = state.byRef.get(state.base); return b ? blockIds(b).filter(i => !state.keep.has(i)) : []; };
+const bases = () => state.pool.filter(p => !p.no_base);
 const multiDs = () => (state.bake?.datasets.length ?? 0) > 1;
 const withText = (title, b) => b.text ? `${title}\n${b.text}` : title;
 const fmtSize = n => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`;
@@ -83,7 +85,11 @@ function setBase(ref) {
   renderWork();
 }
 
-const randomAll = () => setBase(refOf(rnd(state.pool)));
+function randomAll() {
+  const p = rnd(bases());
+  setBase(p ? refOf(p) : null);
+  if (!p) showStatus('Every post of the bake is blacklisted as a base', { error: true });
+}
 
 function randomDonors() {
   state.donors.clear();
@@ -97,7 +103,7 @@ function renderWork() {
   const base = state.byRef.get(state.base);
   $('work').hidden = !base;
   $('create').disabled = $('random').disabled = !base;
-  $('generate').disabled = !state.pool.length;
+  $('generate').disabled = !bases().length;
   if (!base) return;
   const slots = replaced();
   const blocks = base.blocks.map((b, i) => {
@@ -158,8 +164,9 @@ $('donors').addEventListener('click', e => {
 
 $('random').addEventListener('click', randomAll);
 $('base-random').addEventListener('click', () => {
-  const others = state.pool.filter(p => refOf(p) !== state.base);
-  setBase(refOf(rnd(others.length ? others : state.pool)));
+  const others = bases().filter(p => refOf(p) !== state.base);
+  if (others.length) setBase(refOf(rnd(others)));
+  else randomAll();
 });
 $('donors-random').addEventListener('click', randomDonors);
 $('base-pick').addEventListener('click', () => openPicker('base'));
@@ -189,7 +196,7 @@ function closePicker() { $('picker').hidden = true; $('picker-cards').innerHTML 
 
 function renderPicker() {
   const ds = $('picker-ds').value, sort = $('picker-sort').value;
-  picker.list = state.pool.filter(p => (!ds || p.ds === ds) && (picker.target === 'base' || refOf(p) !== state.base));
+  picker.list = state.pool.filter(p => (!ds || p.ds === ds) && (picker.target === 'base' ? !p.no_base : refOf(p) !== state.base));
   if (sort === 'likes') picker.list.sort((a, b) => (b.likes ?? 0) - (a.likes ?? 0));
   else if (sort === 'date') picker.list.sort((a, b) => (b.date ?? 0) - (a.date ?? 0));
   else picker.list.sort(() => Math.random() - 0.5);
@@ -252,7 +259,7 @@ async function createMeme() {
   } finally {
     creating = false;
     $('create').disabled = !replaced().length;
-    $('generate').disabled = !state.pool.length;
+    $('generate').disabled = !bases().length;
   }
 }
 

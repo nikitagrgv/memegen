@@ -443,14 +443,18 @@ class Bake:
     # ------------------------------------------------------------ picking by dice (only the index is needed)
 
     def random_meme(self, rng: random.Random | None = None,
-                    donors_from: Bake | None = None) -> tuple[int, list[tuple[int, int]]]:
+                    donors_from: Bake | None = None, not_base=()) -> tuple[int, list[tuple[int, int]]]:
         """A random base post and, for each of its blocks, a donor (post, block): of another post (each
         donor a different one, while there are enough), its block of a shape similar to the base block's.
-        donors_from: the bake to take the donors from, if not this one."""
+        donors_from: the bake to take the donors from, if not this one; not_base: posts not to take as the
+        base, e.g. blacklist.numbers(); they may still be donors."""
         rng = rng or random
         if not len(self):
             raise ValueError("The bake has no posts")
-        base = rng.randrange(len(self))
+        bases = sorted(set(range(len(self))) - set(not_base))
+        if not bases:
+            raise ValueError("Every post of the bake is blacklisted as a base")
+        base = rng.choice(bases)
         donors, taken = [], set()
         for b in range(self.first_block[base], self.first_block[base + 1]):
             donors.append(self.random_donor(base, int(b - self.first_block[base]), taken, rng, donors_from))

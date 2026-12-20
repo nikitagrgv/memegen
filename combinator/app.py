@@ -8,12 +8,13 @@ Run from the project root:
 
 Bakes are kept in baked/, one file per input (datasets and their files, options, validation settings),
 so baking the same again takes no time; the page lists them, to use, download or delete. The memes are
-made and saved to output/ by memes.py.
+made and saved to output/ by memes.py. Blacklisted posts (blacklist.py) can only be donors.
 """
 import re
 from pathlib import Path
 
 import bake
+import blacklist
 import compose
 import memes
 from webui.server import AppHandler, image_src, serve
@@ -70,6 +71,7 @@ class Handler(AppHandler):
         """The bake's posts, for the page."""
         try:
             b = bake.load(key)
+            banned = blacklist.numbers(b)
         except FileNotFoundError as e:
             return self.send_json(404, {"error": str(e)})
         except ValueError as e:
@@ -78,7 +80,7 @@ class Handler(AppHandler):
         for i, e in enumerate(b.entries()):
             posts.append({"i": i, "ds": e["dataset"], "key": e["key"], "owner_id": e["owner_id"], "id": e["id"],
                           "src": image_src(e["dataset"], e), "w": e["w"], "h": e["h"],
-                          "date": e.get("date"), "likes": e.get("likes"),
+                          "date": e.get("date"), "likes": e.get("likes"), "no_base": i in banned,
                           "blocks": [{"box": bl["box"], "text": bl.get("text")} for bl in e["blocks"]]})
         return self.send_json(200, {"bake": bake.info(b.path), "posts": posts})
 
