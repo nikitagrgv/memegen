@@ -24,11 +24,11 @@ KEY = {"access_token": "vk1.a.SECRET", "expires": int(time.time()) + 86400, "sco
 
 class PlanCheck(unittest.TestCase):
     def test_defaults(self):
-        self.assertEqual(process.check_plan({}), process.Plan(10, None, 3600, False, False, False))
+        self.assertEqual(process.check_plan({}), process.Plan(10, None, 3600, False, False, False, 0))
 
     def test_bad(self):
         for bad in ({"count": 0}, {"count": 1.5}, {"count": True}, {"count": 10_000}, {"period": 10}, {"period": float("inf")},
-                    {"start": "now"}, {"info": 1}, {"now": None}):
+                    {"start": "now"}, {"delay": -1}, {"delay": 4000}, {"delay": "1"}, {"info": 1}, {"now": None}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 process.check_plan(bad)
 
@@ -92,6 +92,20 @@ class Run(Base):
             self.assertTrue(now + process.LEAD - 1 <= times[0] <= now + process.LEAD + 62, times)
             self.assertEqual([t % 60 for t in times], [0, 0, 0])
             self.assertEqual([b - a for a, b in zip(times, times[1:])], [60, 60])
+
+    def test_delay_between_posts(self):
+        times, heard, post = [], [], self.post
+        def timed(*args):
+            times.append(time.monotonic())
+            return post(*args)
+        with mock.patch.object(vk_post, "post", timed), mock.patch.object(process, "_last_post", -float("inf")):
+            started = time.monotonic()
+            files = [d["file"] for d in self.run_plan(count=3, dry=True, delay=5)]
+            process.post_made(files[:2], process.Plan(now=True, delay=0.3), status=heard.append)
+            process.post_made(files[2:], process.Plan(delay=0.3))  # another run, as from a card's button
+            self.assertLess(times[0] - started, 0.25, "no wait before the first one, nor in a dry run")
+            self.assertTrue(all(b - a >= 0.29 for a, b in zip(times, times[1:])), times)
+            self.assertEqual([h for h in heard if "Waiting" in h], ["Waiting 1 s before the next post…"])
 
     def test_next_start_that_has_passed(self):
         process._state_file().write_text(json.dumps({"next_start": int(time.time()) - 5}), "utf-8")

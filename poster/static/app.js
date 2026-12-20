@@ -161,7 +161,8 @@ $('cards').addEventListener('click', e => {
 async function run(what, { dry = false, now = $('now').checked } = {}) {
   if (state.aborter) return;
   state.aborter = new AbortController();
-  const plan = { count: Number($('count').value), now, info: $('info').checked, dry, start: startTime(), period: period() };
+  const plan = { count: Number($('count').value), now, info: $('info').checked, dry, start: startTime(), period: period(),
+                 delay: Number($('delay').value) };
   const total = what.files?.length ?? plan.count;
   let made = 0;
   const unit = dry ? 'meme' : 'post', soFar = () => total > 1 && made ? ` ${plural(made, unit)} of ${total} made.` : '';
@@ -206,7 +207,7 @@ function savePrefs() {
   try {
     const unticked = [...$('ds-list').querySelectorAll('input:not(:checked)')].map(i => i.value);   // so new datasets start ticked
     localStorage.setItem(PREFS_KEY, JSON.stringify({ unticked, options: readFields(state.spec),
-      count: $('count').value, period: $('period').value, addInfo: $('info').checked }));   // not "immediately": each time on purpose
+      count: $('count').value, period: $('period').value, delay: $('delay').value, addInfo: $('info').checked }));   // not "immediately": each time on purpose
   } catch { /* optional */ }
 }
 
@@ -231,6 +232,7 @@ async function refresh() {
   $('options').innerHTML = optionFields(state.spec, optionValues(state.spec, prefs.options));
   if (prefs.count) $('count').value = prefs.count;
   if (prefs.period) $('period').value = prefs.period;
+  if (prefs.delay) $('delay').value = prefs.delay;
   $('info').checked = prefs.addInfo ?? true;
   setStart(state.nextStart);
   if (inVk) { await getKey(); renderForm(); }

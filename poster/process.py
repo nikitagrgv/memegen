@@ -34,6 +34,9 @@ MAX_POSTS = 500
 TRIES = 5         # memes to try for one post
 LEAD = 120        # a postponed post is at least this many seconds ahead, so it's really postponed
 MIN_PERIOD = 60   # seconds between postponed posts
+MAX_DELAY = 3600
+
+_last_post = -math.inf  # time.monotonic() of the last post made, in any run
 
 
 @dataclass
@@ -44,16 +47,19 @@ class Plan:
     now: bool = False         # post right away: no start, no period
     info: bool = False        # the post's text: links to the posts the meme is made of
     dry: bool = False         # only make the memes
+    delay: float = 0          # at least this many seconds between making posts, so VK doesn't take it for spam
 
 
 def check_plan(d: dict) -> Plan:
-    """A Plan from the page's {"count", "start", "period" (seconds), "now", "info", "dry"}; ValueError if it's bad."""
+    """A Plan from the page's {"count", "start", "period" (seconds), "now", "info", "dry", "delay"}; ValueError if it's bad."""
     p = Plan(**{k: d[k] for k in Plan.__dataclass_fields__ if k in d})
     number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
     if not number(p.count) or p.count != int(p.count) or not 1 <= p.count <= MAX_POSTS:
         raise ValueError(f"Number of posts must be a whole number from 1 to {MAX_POSTS}")
     if not all(isinstance(v, bool) for v in (p.now, p.info, p.dry)):
         raise ValueError("now, info and dry must be on or off")
+    if not number(p.delay) or not 0 <= p.delay <= MAX_DELAY:
+        raise ValueError(f"The delay must be from 0 to {MAX_DELAY} seconds")
     if not p.now:
         if not number(p.period) or p.period < MIN_PERIOD:
             raise ValueError("The period must be at least a minute")
@@ -103,6 +109,7 @@ def _finish(n: int, count: int, file: str, recipe: dict, poster: _Poster | None,
     sources = [f"https://vk.com/wall{k}" for k in dict.fromkeys(keys)]  # a tiny bake may give one post twice
     url = at = None
     if poster:
+        poster.wait(status)
         status(f"Posting {n} of {count}…")
         url, at = poster.post(file, sources, keys)
     done(n=n, file=file, image=f"/output/{urllib.parse.quote(file)}", sources=sources, url=url, publish_at=at,
@@ -116,11 +123,19 @@ class _Poster:
         self.plan, self.group, self.user = plan, vk_post.group_client(), vk_post.user_client()
         self.next = max(plan.start or 0, int(time.time()))
 
+    def wait(self, status) -> None:
+        """Let the plan's delay pass since the last post. Says so every second: that's also when a closed page is noticed."""
+        while (left := _last_post + self.plan.delay - time.monotonic()) > 0:
+            status(f"Waiting {math.ceil(left)} s before the next post…")
+            time.sleep(min(1, left))
+
     def post(self, file: str, sources: list[str], keys: list[str]) -> tuple[str, int | None]:
         photo, at = vk_post.upload_photo((memes.OUTPUT / file).read_bytes(), self.user), None
         if not self.plan.now:
             at = -(-max(self.next, int(time.time()) + LEAD) // 60) * 60  # whole minutes, as the page shows them
         url = vk_post.post(photo, "\n".join(sources) if self.plan.info else "", at, self.group)
+        global _last_post
+        _last_post = time.monotonic()
         with open(memes.OUTPUT / LOG, "a", encoding="utf-8") as f:
             f.write(json.dumps({"created_at": int(time.time()), "url": url, "publish_at": at, "file": file,
                                 "base": keys[0], "donors": keys[1:]}, ensure_ascii=False) + "\n")

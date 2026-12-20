@@ -26,6 +26,7 @@
       <button id="start-now" type="button" class="ghost" title="Start at the current time">now</button>
       <button id="start-last" type="button" class="ghost" title="Start one period after the last postponed post the group has in VK, made here or by hand">after last postponed</button>
       <label title="Time from one post to the next">Every <input id="period" type="number" min="0.05" step="any" value="1" required> h</label>
+      <label title="Wait at least this long between making posts, postponed or not, so VK doesn't take it for spam. It doesn't change when postponed posts are published">Delay <input id="delay" type="number" min="0" max="3600" step="any" value="0" required> s</label>
       <label class="check" title="Publish all the posts at once, right now, instead of postponing them"><input id="now" type="checkbox"> post immediately</label>
       <label class="check" title="The post's text: links to the original posts, the base first, then the text donors"><input id="info" type="checkbox" checked> add info</label>
     </div>
