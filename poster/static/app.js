@@ -8,10 +8,12 @@ const inVk = new URLSearchParams(location.search).has('vk_app_id');   // VK adds
 
 const state = {
   spec: {},             // bake options: name → {default, min, max, label, help}
+  marginSpec: {},       // the margin around the donors' text: the same
   selected: [],         // dataset names ticked
   key: null,            // {valid, expires}: the key for uploading photos
   startSet: false,      // the start is a time ahead; else it's now, and the field follows the clock
   aborter: null,        // of the run going on
+  gaps: null,           // times of the posts missing from the group's schedule; null: not known
   nextStart: null,      // unix time saved by the server: one period after the last post postponed here
   appId: 0, groupId: 0,
 };
@@ -91,6 +93,40 @@ $('start-last').addEventListener('click', async () => {
   renderForm();
 });
 
+// The gaps as VK has them now, to show where the posts will go; the server finds them again when it posts.
+let gapsReq = 0;
+async function loadGaps() {
+  const req = ++gapsReq;
+  state.gaps = null;
+  renderForm();
+  if (!$('fill').checked || !state.key?.valid || !(period() >= 60)) return;
+  try {
+    const { gaps } = await api(`/api/gaps?period=${period()}`);
+    if (req !== gapsReq) return;   // asked again since
+    state.gaps = gaps;
+    renderForm();
+  } catch (err) {
+    if (req === gapsReq) showStatus(`Couldn't look for gaps: ${err.message}`, { error: true });
+  }
+}
+$('fill').addEventListener('change', loadGaps);
+$('period').addEventListener('change', () => { if ($('fill').checked) loadGaps(); });
+
+// When n posts will be published: "fills 2 gaps: …, …; then … → …"
+function planText(n) {
+  const gaps = $('fill').checked ? (state.gaps || []).slice(0, n) : [], rest = n - gaps.length, parts = [];
+  if ($('fill').checked) {
+    parts.push(!state.gaps ? 'gaps first' : !gaps.length ? 'no gaps to fill'
+      : `fills ${plural(gaps.length, 'gap')}${state.gaps.length > gaps.length ? ` of ${state.gaps.length}` : ''}: ` +
+        gaps.slice(0, 3).map(fmtShort).join('; ') + (gaps.length > 3 ? '; …' : ''));
+  }
+  if (rest) {
+    const last = (startTime() ?? Date.now() / 1000) + (rest - 1) * period();
+    parts.push(`${parts.length ? 'then ' : ''}${state.startSet ? fmtShort(startTime()) : 'now'}${rest > 1 ? ` → ${fmtShort(last)}` : ''}`);
+  }
+  return parts.join(', ');
+}
+
 // ---------------------------------------------------------------- the form
 
 const unposted = () => [...document.querySelectorAll('.card[data-file]:not(.posted)')];
@@ -98,7 +134,7 @@ const unposted = () => [...document.querySelectorAll('.card[data-file]:not(.post
 function renderForm() {
   const running = !!state.aborter, now = $('now').checked, n = Number($('count').value) || 0, shown = unposted().length;
   const canPost = !!state.key?.valid;
-  $('start').disabled = $('start-now').disabled = $('start-last').disabled = $('period').disabled = now;
+  $('start').disabled = $('start-now').disabled = $('start-last').disabled = $('period').disabled = $('fill').disabled = now;
   $('run').textContent = now ? `Publish ${plural(n, 'new meme')} now` : `Postpone ${plural(n, 'new meme')}`;
   $('dry').textContent = `Only show ${plural(n, 'new meme')}`;
   $('post-shown').textContent = now ? `Publish ${plural(shown, 'shown meme')} now` : `Postpone ${plural(shown, 'shown meme')}`;
@@ -109,8 +145,7 @@ function renderForm() {
   $('post-shown').hidden = running || !shown;
   $('stop').hidden = !running;
   for (const b of document.querySelectorAll('.card button')) b.disabled = running || (!canPost && b.dataset.act !== 'remove');
-  const times = k => `${state.startSet ? fmtShort(startTime()) : 'now'}${k > 1 ? ` → ${fmtShort((startTime() ?? Date.now() / 1000) + (k - 1) * period())}` : ''}`;
-  $('plan').textContent = running ? '' : !state.selected.length ? 'Tick the datasets' : now || !n || !(period() > 0) ? '' : times(shown || n);
+  $('plan').textContent = running ? '' : !state.selected.length ? 'Tick the datasets' : now || !n || !(period() > 0) ? '' : planText(shown || n);
 }
 
 $('form').addEventListener('input', () => { renderForm(); savePrefs(); });
@@ -119,7 +154,7 @@ $('form').addEventListener('submit', e => {
   e.preventDefault();
   const dry = e.submitter === $('dry');
   $('cards').innerHTML = '';
-  run({ names: state.selected, options: readFields(state.spec) }, { dry });
+  run({ names: state.selected, options: readFields(state.spec), margin: readFields(state.marginSpec) }, { dry });
 });
 $('post-shown').addEventListener('click', () => {
   if ($('form').reportValidity()) run({ files: unposted().map(c => c.dataset.file) });
@@ -135,7 +170,7 @@ function addCard(p) {
   el.innerHTML = `<div class="card-head"><b>${p.n}</b> <span class="when">not posted</span></div>` +
     `<a href="${esc(p.image)}" ${NEW_TAB} title="Open full size"><img src="${esc(p.image)}" alt="the meme"></a>` +
     `<div class="card-head acts"><button type="button" data-act="now" title="Publish this meme right now">Post</button>` +
-    `<button type="button" data-act="postpone" title="Postpone this meme to the Start time; the start then moves on by the period">Postpone</button>` +
+    `<button type="button" data-act="postpone" title="Postpone this meme to the Start time, which then moves on by the period; with “fill gaps”, to the first gap if there is one">Postpone</button>` +
     `<button type="button" data-act="remove" class="ghost end" title="Don't post this one: take it off the list">✕</button></div>` +
     `<ul class="sources">${p.sources.map((s, i) => `<li><a href="${safeUrl(s)}" ${NEW_TAB}>${i ? 'donor' : 'base'}</a></li>`).join('')}</ul>`;
   $('cards').append(el);
@@ -161,7 +196,7 @@ $('cards').addEventListener('click', e => {
 async function run(what, { dry = false, now = $('now').checked } = {}) {
   if (state.aborter) return;
   state.aborter = new AbortController();
-  const plan = { count: Number($('count').value), now, info: $('info').checked, dry, start: startTime(), period: period(),
+  const plan = { count: Number($('count').value), now, fill: $('fill').checked, info: $('info').checked, dry, start: startTime(), period: period(),
                  delay: Number($('delay').value) };
   const total = what.files?.length ?? plan.count;
   let made = 0;
@@ -182,7 +217,8 @@ async function run(what, { dry = false, now = $('now').checked } = {}) {
         made++;
         const card = document.querySelector(`.card[data-file="${CSS.escape(m.file)}"]`) || addCard(m);
         if (m.url) showPosted(card, m);
-        if (m.publish_at) setStart(m.next_start);
+        if (m.gap) state.gaps = state.gaps?.filter(t => t !== m.publish_at) ?? null;
+        else if (m.publish_at) setStart(m.next_start);
         renderForm();
       }
       else if (m.type === 'error') throw new Error(m.message);
@@ -197,7 +233,8 @@ async function run(what, { dry = false, now = $('now').checked } = {}) {
   } finally {
     state.aborter = null;
     await refresh().catch(() => {});
-    renderForm();
+    if (dry) renderForm();
+    else loadGaps();
   }
 }
 
@@ -207,13 +244,14 @@ function savePrefs() {
   try {
     const unticked = [...$('ds-list').querySelectorAll('input:not(:checked)')].map(i => i.value);   // so new datasets start ticked
     localStorage.setItem(PREFS_KEY, JSON.stringify({ unticked, options: readFields(state.spec),
+      margin: readFields(state.marginSpec), fill: $('fill').checked,
       count: $('count').value, period: $('period').value, delay: $('delay').value, addInfo: $('info').checked }));   // not "immediately": each time on purpose
   } catch { /* optional */ }
 }
 
 async function refresh() {
   const s = await api('/api/state');
-  Object.assign(state, { spec: s.options, key: s.key, nextStart: s.next_start, appId: s.app_id, groupId: s.group_id });
+  Object.assign(state, { spec: s.options, marginSpec: s.margin, key: s.key, nextStart: s.next_start, appId: s.app_id, groupId: s.group_id });
   $('count').max = s.max_posts;
   renderKey();
 }
@@ -230,10 +268,13 @@ async function refresh() {
   state.selected = list.map(d => d.name).filter(n => !prefs.unticked?.includes(n));
   $('ds-list').innerHTML = datasetChips(list, state.selected);
   $('options').innerHTML = optionFields(state.spec, optionValues(state.spec, prefs.options));
+  $('margin').innerHTML = optionFields(state.marginSpec, optionValues(state.marginSpec, prefs.margin));
   if (prefs.count) $('count').value = prefs.count;
   if (prefs.period) $('period').value = prefs.period;
   if (prefs.delay) $('delay').value = prefs.delay;
   $('info').checked = prefs.addInfo ?? true;
+  $('fill').checked = !!prefs.fill;
   setStart(state.nextStart);
-  if (inVk) { await getKey(); renderForm(); }
+  if (inVk) await getKey();
+  loadGaps();
 })();

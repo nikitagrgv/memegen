@@ -30,9 +30,11 @@ import imgutil
 OUTPUT = Path(__file__).parent / "output"
 
 
-def create(b: bake.Bake, base: int, blocks: list[int], donors: list[tuple[int, int]]) -> dict:
+def create(b: bake.Bake, base: int, blocks: list[int], donors: list[tuple[int, int]], margin: dict | None = None) -> dict:
     """base: the base post; blocks: its blocks to replace; donors: a (post, block) for each of them, all as
-    numbered in the bake → saves the meme, returns {"file", "url" (as the apps serve it), "recipe"}."""
+    numbered in the bake; margin: around the donors' text (compose.MARGIN) → saves the meme, returns
+    {"file", "url" (as the apps serve it), "recipe"}."""
+    margin = compose.check_margin(margin)
     if len(donors) != len(blocks):
         raise ValueError(f"{len(blocks)} blocks to replace need {len(blocks)} donors, not {len(donors)}")
     for p, ids in [(base, blocks)] + [(p, [j]) for p, j in donors]:
@@ -46,7 +48,7 @@ def create(b: bake.Bake, base: int, blocks: list[int], donors: list[tuple[int, i
     entry, *found = [b.entry(p) for p in [base] + [p for p, _ in donors]]
     with ThreadPoolExecutor(8) as ex:  # all the downloads at once
         base_img, *donor_imgs = ex.map(post_image, [entry] + found)
-    meme = compose.make_meme(base_img, entry, blocks, [(img, e, j) for img, e, (_, j) in zip(donor_imgs, found, donors)])
+    meme = compose.make_meme(base_img, entry, blocks, [(img, e, j) for img, e, (_, j) in zip(donor_imgs, found, donors)], margin)
 
     OUTPUT.mkdir(exist_ok=True)
     stem = f"{time.strftime('%Y%m%d-%H%M%S')}-{entry['key']}"
@@ -60,6 +62,7 @@ def create(b: bake.Bake, base: int, blocks: list[int], donors: list[tuple[int, i
         "bake": b.key,
         "base": {"post": base, "dataset": entry["dataset"], "key": entry["key"], "blocks": blocks},
         "donors": [{"post": p, "dataset": e["dataset"], "key": e["key"], "block": j} for (p, j), e in zip(donors, found)],
+        "margin": margin,
     }
     (OUTPUT / f"{stem}.json").write_text(json.dumps(recipe, ensure_ascii=False, indent=1) + "\n", "utf-8")
     print(f"Created output/{stem}.jpg")

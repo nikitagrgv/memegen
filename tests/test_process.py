@@ -5,6 +5,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import cv2
 import numpy as np
@@ -34,9 +35,9 @@ class FakeDetector:
 
     def __call__(self, img):
         if img.shape[1] != USABLE_W:
-            return {"lines": [], "blocks": []}
+            return {"lines": [], "blocks": [], "fitted": True}
         line = {"box": [10, 10, 90, 40], "text": "НАДПИСЬ", "score": 0.9}
-        return {"lines": [line], "blocks": [{**line, "lines": [0]}]}
+        return {"lines": [line], "blocks": [{**line, "lines": [0]}], "fitted": True}
 
 
 class Run(unittest.TestCase):
@@ -167,6 +168,36 @@ class Run(unittest.TestCase):
     def test_round_robin(self):
         self.assertEqual(process.round_robin([[1, 2, 3], [], ["a"], ["x", "y"]]), [1, "a", "x", 2, "y", 3])
         self.assertEqual(process.round_robin([]), [])
+
+    def loosen(self):
+        """Make the dataset's entries like those from before the boxes were fitted."""
+        entries = annotations.load("ds")
+        for e in entries.values():
+            e.pop("fitted")
+        entries["-1_1"]["blocks"][0]["text"] = "FOUND BEFORE"
+        annotations.save("ds", entries, {})
+
+    def test_old_entries_get_their_boxes_fitted(self):
+        process.run("ds", keep_images=False, status=lambda t: None)
+        self.loosen()
+        with mock.patch.object(FakeDetector, "__call__", side_effect=AssertionError("the text isn't looked for again")), \
+                mock.patch("annotator.detect.tighten", lambda img, box: [box[0] + 5, box[1] + 5, box[2] - 5, box[3] - 5]):
+            result = process.run("ds", keep_images=False, status=lambda t: None)
+        self.assertEqual((result["processed"], result["failed"]), (2, 0), "the post without text has nothing to fit")
+        e = annotations.load("ds")["-1_1"]
+        self.assertEqual((e["blocks"][0]["box"], e["lines"][0]["box"]), ([15, 15, 85, 35], [15, 15, 85, 35]))
+        self.assertEqual((e["blocks"][0]["text"], e["w"], e["url"]), ("FOUND BEFORE", 100, "https://vk/100/1.jpg"))
+        self.assertEqual(process.run("ds", keep_images=False, status=lambda t: None)["processed"], 0, "once")
+
+    def test_old_entries_survive_a_timeout_but_not_a_404(self):
+        process.run("ds", keep_images=False, status=lambda t: None)
+        self.loosen()
+        before = annotations.load("ds")["-1_1"]
+        errors = {"1.jpg": TimeoutError("timed out"), "3.jpg": http_error(404, "x")}
+        imgutil.download = lambda url: (_ for _ in ()).throw(errors[url.split("/")[-1]])
+        self.assertEqual(process.run("ds", keep_images=False, status=lambda t: None)["failed"], 2)
+        self.assertEqual(annotations.load("ds")["-1_1"], before, "tried again next time")
+        self.assertEqual(annotations.load("ds")["-1_3"]["kind"], "not_found", "no meme can be made of it any more")
 
     def test_404_is_not_retried_unless_asked(self):
         real, self.missing = self.download, True

@@ -9,6 +9,7 @@ const state = {
   datasets: [],       // all datasets (meta)
   selected: [],       // dataset names ticked for the next bake
   spec: {},           // bake options: name → {default, min, max, label, help}
+  marginSpec: {},     // the margin around the donors' text when a meme is made: the same
   bakes: [],          // the bakes kept in baked/ (their info, newest first)
   bake: null,         // info of the bake the pool is from
   pool: [],           // its posts: {i, ds, key, owner_id, id, src, w, h, blocks: [{box, text}], date, likes}
@@ -241,6 +242,7 @@ async function createMeme() {
     const r = await api('/api/create', { method: 'POST', body: {
       bake: state.bake.key, base: state.base, blocks: replaced(),
       donors: replaced().map(i => state.donors.get(i)).map(d => ({ post: d.ref, block: d.block })),
+      margin: readFields(state.marginSpec),
     } });
     $('result').innerHTML = `<a href="${esc(r.url)}" ${NEW_TAB} title="Open full size"><img src="${esc(r.url)}" alt="the meme"></a>`;
     $('result-info').textContent = `saved to output/${r.file}`;
@@ -255,6 +257,8 @@ async function createMeme() {
 }
 
 $('create').addEventListener('click', createMeme);
+$('margin').addEventListener('input', savePrefs);
+$('margin').addEventListener('submit', e => { e.preventDefault(); if (!$('create').disabled) createMeme(); });   // Enter in a field
 $('generate').addEventListener('click', () => { randomAll(); createMeme(); });
 
 // ---------------------------------------------------------------- bake options
@@ -382,6 +386,7 @@ async function refreshBakes() {
   const r = await api('/api/bakes');
   state.bakes = r.bakes;
   state.spec = r.options;
+  state.marginSpec = r.margin;
   $('bakes-dir').textContent = `${r.dir}/`;
   renderBakes();
 }
@@ -471,6 +476,7 @@ function savePrefs() {
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify({
       selected: state.selected, options: $('options').children.length ? readOptions() : undefined,
+      margin: $('margin').children.length ? readFields(state.marginSpec) : undefined,
       bake: state.bake?.key, bakesOpen: !$('bakes').hidden,
     }));
   } catch { /* optional */ }
@@ -488,6 +494,7 @@ function savePrefs() {
   state.selected = (prefs.selected || []).filter(n => state.datasets.some(d => d.name === n));
   renderDatasetList(state.datasets);
   renderOptions(optionValues(state.spec, prefs.options));
+  $('margin').innerHTML = optionFields(state.marginSpec, optionValues(state.marginSpec, prefs.margin));
   $('bakes').hidden = !prefs.bakesOpen;
   $('bakes-toggle').setAttribute('aria-expanded', String(!!prefs.bakesOpen));
   renderBakeState();

@@ -108,10 +108,10 @@ _SPACE = re.compile(r"\s+")
 _NOT_ALNUM = re.compile(r"[\W_]+")
 
 
-def options_spec() -> dict:
-    """OPTIONS for the apps' pages (optionFields() in base.js)."""
+def options_spec(options: dict = OPTIONS) -> dict:
+    """OPTIONS, or others described the same way, for the apps' pages (optionFields() in base.js)."""
     return {k: {"default": d, "min": lo, "max": hi, "label": label, "help": hlp, "integer": isinstance(d, int)}
-            for k, (d, lo, hi, label, hlp) in OPTIONS.items()}
+            for k, (d, lo, hi, label, hlp) in options.items()}
 
 
 def check_options(values: dict | None) -> dict:

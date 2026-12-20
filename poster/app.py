@@ -29,6 +29,7 @@ import webbrowser
 from pathlib import Path
 
 import bake
+import compose
 import imgutil
 import memes
 import vk_client
@@ -67,12 +68,20 @@ class Handler(AppHandler):
 
     def get(self, path, query):
         if path == "/api/state":
-            return self.send_json(200, {"options": bake.options_spec(), "key": key_state(), "app_id": APP_ID,
+            return self.send_json(200, {"options": bake.options_spec(), "margin": bake.options_spec(compose.MARGIN),
+                                        "key": key_state(), "app_id": APP_ID,
                                         "group_id": vk_post.GROUP_ID, "max_posts": process.MAX_POSTS,
                                         "next_start": process.next_start()})
         if path == "/api/last_postponed":
             try:
                 return self.send_json(200, {"at": process.last_postponed()})
+            except vk_client.VKError as e:
+                return self.send_json(502, {"error": str(e)})
+        if path == "/api/gaps":
+            try:
+                return self.send_json(200, {"gaps": process.gaps(process.check_plan({"period": int(query.get("period", ""))}).period)})
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
             except vk_client.VKError as e:
                 return self.send_json(502, {"error": str(e)})
         if path.startswith("/output/"):
@@ -91,8 +100,8 @@ class Handler(AppHandler):
         return False
 
     def _run(self, req: dict) -> None:
-        """{"plan": see process.check_plan()} and what to post: {"names": [datasets], "options": {bake options}} for
-        new memes, or {"files": [memes in output/]} → "status" and "post" lines, then "result" or "error"."""
+        """{"plan": see process.check_plan()} and what to post: {"names": [datasets], "options": {bake options},
+        "margin": {compose.MARGIN}} for new memes, or {"files": [memes in output/]} → "status" and "post" lines, then "result" or "error"."""
         if not RUNNING.acquire(blocking=False):
             return self.emit(type="error", message="Already making posts (in another tab?)")
         try:
@@ -100,7 +109,7 @@ class Handler(AppHandler):
             hear = {"status": lambda text: self.emit(type="status", text=text),
                     "done": lambda **post: self.emit(type="post", **post)}
             n = process.post_made(req["files"], plan, **hear) if "files" in req else \
-                process.run(req.get("names"), req.get("options"), plan, **hear)
+                process.run(req.get("names"), req.get("options"), plan, req.get("margin"), **hear)
             self.emit(type="result", posts=n)
         except (ValueError, FileNotFoundError, vk_client.VKError) as e:
             self.emit(type="error", message=str(e))

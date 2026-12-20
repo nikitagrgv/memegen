@@ -3,25 +3,53 @@
 
     meme = compose.make_meme(base_img, base_entry, [0, 2], [(img1, entry1, 0), (img2, entry2, 1)])
 
-Entries are annotations (annotations.py); images are BGR arrays (imgutil.read_image).
+Entries are annotations (annotations.py); images are BGR arrays (imgutil.read_image). Their boxes are right
+around the letters: how much of the picture around a donor block is cut out with it is set by MARGIN.
 """
+import math
+
 import cv2
 import numpy as np
 
-PAD = 0.15       # margin cut around a donor block, in its line height
+# The margin around a donor block, the same on all its sides: the sum of these, in pixels of the image it's cut from.
+# name: (default, min, max, label, help), as bake.OPTIONS
+MARGIN = {
+    "margin_px": (2.0, 0.0, 1000.0, "Text margin, px",
+                  "How much of the picture around a donor's text is cut out with it, on each side: this many pixels "
+                  "of the donor's image, plus the two percentages"),
+    "margin_image": (0.0, 0.0, 100.0, "+ % of image",
+                     "Added to the text margin: % of the donor's whole image (of its shorter side)"),
+    "margin_block": (0.0, 0.0, 100.0, "+ % of text block",
+                     "Added to the text margin: % of the donor's text block (of its shorter side, usually the height)"),
+}
 GROW = 0.10      # a pasted block may stick out of the base block by this share of its size on each side
 FLAT_STD = 14.0  # around a base block flatter than this (a caption bar) the text is filled with that color
 
 
-def make_meme(base_img: np.ndarray, base_entry: dict, block_ids: list[int], donors: list[tuple]) -> np.ndarray:
-    """block_ids: the base blocks to replace; donors: (image, entry, block id) for each, in the same order."""
+def check_margin(values: dict | None) -> dict:
+    """All the MARGIN options, defaults for those not given; ValueError for an unknown one or a bad value."""
+    if not isinstance(values or {}, dict) or not set(values or {}) <= set(MARGIN):
+        raise ValueError(f"The margin takes {', '.join(MARGIN)}")
+    out = {k: s[0] for k, s in MARGIN.items()} | (values or {})
+    for k, v in out.items():
+        _, lo, hi, label, _ = MARGIN[k]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
+            raise ValueError(f"{label} must be a number from {lo:g} to {hi:g}")
+    return out
+
+
+def make_meme(base_img: np.ndarray, base_entry: dict, block_ids: list[int], donors: list[tuple],
+              margin: dict | None = None) -> np.ndarray:
+    """block_ids: the base blocks to replace; donors: (image, entry, block id) for each, in the same order;
+    margin: the MARGIN options, defaults for those not given."""
+    margin = check_margin(margin)
     if len(block_ids) != len(donors):
         raise ValueError(f"{len(block_ids)} blocks to replace but {len(donors)} donors")
     out = base_img.copy()
     for i in block_ids:
         erase(out, base_entry, i)
     for i, (img, entry, j) in zip(block_ids, donors):
-        paste(out, cut(img, entry, j), base_entry["blocks"][i]["box"])
+        paste(out, cut(img, entry, j, margin), base_entry["blocks"][i]["box"])
     return out
 
 
@@ -71,11 +99,13 @@ def _inpaint(roi: np.ndarray, mask: np.ndarray) -> None:
     roi[mask > 0] = filled[mask > 0]
 
 
-def cut(img: np.ndarray, entry: dict, block_id: int) -> np.ndarray:
-    """The donor block's pixels, with a small margin around the text."""
-    block = entry["blocks"][block_id]
+def cut(img: np.ndarray, entry: dict, block_id: int, margin: dict) -> np.ndarray:
+    """The donor block's pixels, with the margin (check_margin()) around the text."""
+    box = entry["blocks"][block_id]["box"]
     h, w = img.shape[:2]
-    x0, y0, x1, y1 = _clamp(_grow(block["box"], int(PAD * _line_height(entry, block))), w, h)
+    m = (margin["margin_px"] + margin["margin_image"] / 100 * min(w, h)
+         + margin["margin_block"] / 100 * min(box[2] - box[0], box[3] - box[1]))
+    x0, y0, x1, y1 = _clamp(_grow(box, math.floor(m + 0.5)), w, h)
     return img[y0:y1, x0:x1].copy()
 
 

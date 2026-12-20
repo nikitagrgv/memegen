@@ -22,6 +22,8 @@ An entry:
     lines    text lines found: {"box": [x0, y0, x1, y1], "text": what was read, "score": 0..1}
     blocks   the lines grouped into text blocks, top to bottom; a caption of several lines is one block:
              {"box": [x0, y0, x1, y1], "lines": [line indices], "text": the lines' text, "score": their mean}
+    fitted   true: the boxes are right around the letters, with no margin (annotator/tighten.py). Entries
+             from before that have the detector's loose boxes, until the annotator's next run fits them
     error    instead of all the above, when the image couldn't be downloaded or read
     kind     with error: what kind of failure, imgutil.error_kind(): "not_found" (404), "refused" (403 etc.),
              "not_image", "temporary" (timeouts, network) or "other"

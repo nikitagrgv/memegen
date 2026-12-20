@@ -24,16 +24,43 @@ KEY = {"access_token": "vk1.a.SECRET", "expires": int(time.time()) + 86400, "sco
 
 class PlanCheck(unittest.TestCase):
     def test_defaults(self):
-        self.assertEqual(process.check_plan({}), process.Plan(10, None, 3600, False, False, False, 0))
+        self.assertEqual(process.check_plan({}), process.Plan(10, None, 3600, False, False, False, False, 0))
 
     def test_bad(self):
         for bad in ({"count": 0}, {"count": 1.5}, {"count": True}, {"count": 10_000}, {"period": 10}, {"period": float("inf")},
-                    {"start": "now"}, {"delay": -1}, {"delay": 4000}, {"delay": "1"}, {"info": 1}, {"now": None}):
+                    {"start": "now"}, {"delay": -1}, {"delay": 4000}, {"delay": "1"}, {"info": 1}, {"fill": 1}, {"now": None}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 process.check_plan(bad)
 
     def test_start_and_period_dont_matter_when_posting_now(self):
         self.assertTrue(process.check_plan({"now": True, "start": 5, "period": 0}).now)
+
+
+class Gaps(unittest.TestCase):
+    H = 3600
+
+    def gaps(self, *hours, soonest=0):
+        """Posts at these hours, one an hour → the hours of the missing ones."""
+        base = 1_800_000_000 // self.H * self.H
+        found = process.gaps_in([base + round(h * self.H) for h in hours], self.H, base + soonest * self.H)
+        return [round((t - base) / self.H, 2) for t in found]
+
+    def test_deleted_posts(self):
+        self.assertEqual(self.gaps(1, 2, 3, 4), [])
+        self.assertEqual(self.gaps(1, 2, 4, 5, 8), [3, 6, 7])
+        self.assertEqual(self.gaps(8, 1, 4, 5, 2), [3, 6, 7], "in any order")
+        self.assertEqual(self.gaps(0, 24), list(range(1, 24)))
+        self.assertEqual(self.gaps(5), [])
+        self.assertEqual(self.gaps(), [])
+
+    def test_about_two_periods(self):
+        self.assertEqual(self.gaps(0, 1.85), [], "too short")
+        self.assertEqual(self.gaps(0, 1.96), [0.98], "split evenly (in whole minutes)")
+        self.assertEqual(self.gaps(0, 2.8), [1], "room for one, not two")
+        self.assertEqual(self.gaps(0, 2.94), [0.98, 1.97])
+
+    def test_none_in_the_past(self):
+        self.assertEqual(self.gaps(0, 5, soonest=2.5), [3, 4])
 
 
 class Run(Base):
@@ -52,7 +79,8 @@ class Run(Base):
             p.__enter__()
             self.addCleanup(p.__exit__, None, None, None)
 
-    def create(self, b, base, blocks, donors):
+    def create(self, b, base, blocks, donors, margin):
+        self.margin = margin
         if self.fail:
             raise self.fail.pop()
         name = f"{base}.jpg"
@@ -82,6 +110,43 @@ class Run(Base):
         self.assertEqual([d["next_start"] for d in done], [start + 1800, start + 3600, start + 5400])
         self.assertEqual(process.next_start(), start + 5400, "the next run goes on from there")
         self.assertEqual(len({d["sources"][0] for d in done}), 3, "another base each time")
+
+    def test_gaps_are_filled_first(self):
+        now = int(time.time()) // 60 * 60
+        start, missing = now + 90_000, [now - 60, now + 6000, now + 9600]  # the first one's time has passed meanwhile
+        with mock.patch.object(process, "gaps", return_value=missing) as gaps:
+            done = self.run_plan(count=2, start=start, fill=True)
+            self.assertEqual([(d["publish_at"], d["gap"]) for d in done], [(now + 6000, True), (now + 9600, True)])
+            self.assertIsNone(process.next_start(), "gaps don't move it")
+            gaps.assert_called_once_with(3600)
+            gaps.return_value = [now + 6000]
+            done = self.run_plan(count=3, start=start, fill=True)
+            self.assertEqual([(d["publish_at"], d["gap"]) for d in done],
+                             [(now + 6000, True), (start, False), (start + 3600, False)])
+            self.assertEqual(process.next_start(), start + 7200)
+            gaps.reset_mock()
+            self.run_plan(count=1, start=start)
+            self.run_plan(count=1, now=True, fill=True)
+            gaps.assert_not_called()
+
+    def test_gaps_from_vk(self):
+        first = int(time.time()) // 3600 * 3600 + 3 * 3600
+        walls = {"postponed": [first, first + 7200], None: [5, first - 4 * 3600]}  # published: a pinned post, the last one
+        vk = mock.Mock(call=lambda method, filter=None, **p: {"count": len(walls[filter]), "items": [{"date": d} for d in walls[filter]]})
+        with mock.patch.object(vk_post, "user_client", lambda: vk):
+            self.assertEqual(process.gaps(3600)[-2:], [first - 3600, first + 3600])
+            walls[None] = []
+            self.assertEqual(process.gaps(3600), [first + 3600], "nothing published yet")
+            walls["postponed"] = []
+            self.assertEqual(process.gaps(3600), [])
+
+    def test_margin(self):
+        self.run_plan(count=1, dry=True)
+        self.assertEqual(self.margin, {"margin_px": 2, "margin_image": 0, "margin_block": 0})
+        process.run(["ds"], {}, process.Plan(count=1, dry=True), {"margin_block": 5})
+        self.assertEqual(self.margin["margin_block"], 5)
+        with self.assertRaises(ValueError):
+            process.run(["ds"], {}, process.Plan(count=1, dry=True), {"margin_px": -5})
 
     def test_starting_now_is_still_postponed(self):
         for start in (None, time.time() - 5000):  # a time that has passed is now too
@@ -223,6 +288,13 @@ class Server_(unittest.TestCase):
         self.assertEqual(self.send("/api/token", {**KEY, "expires": "soon"})[0], 400)
         self.assertEqual(self.send("/api/token", KEY, ctype="text/plain")[0], 415, "what another website could send")
         self.assertFalse(self.file.exists())
+
+    def test_gaps(self):
+        with mock.patch.object(process, "gaps", lambda period: [period]):
+            self.assertEqual(json.loads(self.send("/api/gaps?period=7200")[1]), {"gaps": [7200]})
+            self.assertEqual([self.send(f"/api/gaps{q}")[0] for q in ("", "?period=x", "?period=5")], [400] * 3)
+        with mock.patch.object(process, "gaps", side_effect=vk_client.VKError(5, "no")):
+            self.assertEqual(self.send("/api/gaps?period=7200")[0], 502)
 
     def test_expired_key(self):
         self.file.write_text(json.dumps({**KEY, "expires": 1}), "utf-8")

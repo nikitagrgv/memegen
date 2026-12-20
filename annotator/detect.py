@@ -3,7 +3,8 @@
 RapidOCR (PP-OCR models on onnxruntime) finds the text lines with its bundled detector, and reads them
 with its East-Slavic recognizer (the bundled recognizer can't read Cyrillic). Every detected line is
 kept, even one read as nothing (RapidOCR's own pipeline drops those); validation decides later
-(annotations.check). blocks.group_lines() then joins the lines of each caption into one block.
+(annotations.check). blocks.group_lines() then joins the lines of each caption into one block, and at last
+the boxes are fitted to the letters, with no margin (tighten.py).
 """
 import hashlib
 import os
@@ -14,7 +15,8 @@ from pathlib import Path
 
 import numpy as np
 
-from annotator.blocks import group_lines
+from annotator.blocks import fit, group_lines
+from annotator.tighten import tighten
 
 MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
 REC_MODEL = {
@@ -81,7 +83,7 @@ class Detector:
         })
 
     def __call__(self, img: np.ndarray) -> dict:
-        """BGR image → {"lines": [...], "blocks": [...]}, as in annotations.py."""
+        """BGR image → {"lines": [...], "blocks": [...], "fitted": True}, as in annotations.py."""
         h, w = img.shape[:2]
         det = self.engine(img, use_det=True, use_cls=False, use_rec=False)
         lines, crops = [], []
@@ -98,4 +100,12 @@ class Detector:
             rec = self.engine.recognize_txt(crops)
             for line, text, score in zip(lines, rec.txts, rec.scores):
                 line["text"], line["score"] = text.strip(), round(float(score), 3)
-        return {"lines": lines, "blocks": group_lines(lines)}
+        return fit_boxes(img, {"lines": lines, "blocks": group_lines(lines)})
+
+
+def fit_boxes(img: np.ndarray, found: dict) -> dict:
+    """{"lines", "blocks"} with the detector's loose boxes → the same with boxes fitted to the letters."""
+    lines = [{**line, "box": tighten(img, line["box"])} for line in found["lines"]]
+    blocks = [dict(b) for b in found["blocks"]]
+    fit(blocks, lines)
+    return {**found, "lines": lines, "blocks": blocks, "fitted": True}

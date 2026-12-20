@@ -4,7 +4,8 @@ Each image is downloaded into memory, the text on it found and validated (settin
 written to data/<dataset>/images/ only for usable posts, and only with keep_images. Every post keeps
 its entry in annotations.json, so the next run skips it, usable or not. A post whose image failed is
 tried again only for the kinds of errors in retry (by default timeouts and the like, not 404s), or when
-its image address changed (the dataset was fetched again).
+its image address changed (the dataset was fetched again). Entries from before the boxes were fitted to the
+letters (no "fitted") get just that done, without looking for the text again.
 Results are saved every few seconds: a stopped run keeps what it did.
 
 Several datasets are done in turns, one image of each (round robin), so all of them move on at once.
@@ -21,7 +22,7 @@ import annotations
 import datasets
 import imgutil
 import settings
-from annotator.detect import INFO, Detector
+from annotator.detect import INFO, Detector, fit_boxes
 
 # One detector doesn't use all the cores on images this small: several, each on a couple of threads, do.
 # On 6 cores / 12 threads: 1 detector 1.3 images/s, 3 detectors × 2 threads 3.0 images/s, more detectors
@@ -52,9 +53,10 @@ class Job:
 
     @staticmethod
     def _again(entry: dict | None, post: dict, retry: frozenset) -> bool:
-        """Is the post to be processed (again)? A failed one if its kind of error is to be retried."""
+        """Is the post to be processed (again)? One with loose boxes is; a failed one if its kind of error is
+        to be retried."""
         if not entry or "error" not in entry:
-            return not entry
+            return not entry or loose(entry)
         return entry.get("kind", "other") in retry or entry.get("url") != annotations.image_url({}, post)
 
     def add(self, post: dict, entry: dict) -> None:
@@ -63,12 +65,22 @@ class Job:
         self.failed += "error" in entry
         self.changed = True
 
+    def keep(self) -> None:
+        """A post that failed this time, but whose earlier entry stays."""
+        self.processed += 1
+        self.failed += 1
+
     def save(self) -> None:
         annotations.save(self.name, self.entries, INFO)
         self.changed = False
 
     def result(self, removed: int) -> dict:
         return {"processed": self.processed, "failed": self.failed, "removed": removed}
+
+
+def loose(entry: dict) -> bool:
+    """Is there text whose boxes aren't fitted to the letters yet?"""
+    return bool(entry.get("lines")) and not entry.get("fitted")
 
 
 def run(names: list[str] | str, redo: bool = False, retry=RETRY, keep_images: bool = True,
@@ -86,7 +98,7 @@ def run(names: list[str] | str, redo: bool = False, retry=RETRY, keep_images: bo
     todo = round_robin([[(job, p) for p in job.todo] for job in jobs.values()])
     try:
         if todo:
-            _annotate(list(jobs.values()), todo, cfg, keep_images, status, progress)
+            _annotate(list(jobs.values()), todo, cfg, redo, keep_images, status, progress)
     finally:
         removed = {}
         for job in jobs.values():
@@ -96,7 +108,8 @@ def run(names: list[str] | str, redo: bool = False, retry=RETRY, keep_images: bo
     return {**{k: sum(r[k] for r in per_ds.values()) for k in ("processed", "failed", "removed")}, "datasets": per_ds}
 
 
-def _annotate(jobs: list[Job], todo: list[tuple[Job, dict]], cfg: dict, keep_images: bool, status, progress) -> None:
+def _annotate(jobs: list[Job], todo: list[tuple[Job, dict]], cfg: dict, redo: bool, keep_images: bool,
+              status, progress) -> None:
     status("Loading the text detector…")
     detectors = queue.SimpleQueue()  # one per detection thread
     for _ in range(DETECT_WORKERS):
@@ -115,18 +128,22 @@ def _annotate(jobs: list[Job], todo: list[tuple[Job, dict]], cfg: dict, keep_ima
             finished, _ = wait(pending, return_when=FIRST_COMPLETED)
             for f in finished:
                 job, post, data, rel = pending.pop(f)
-                url = annotations.image_url({}, post)
+                url, old = annotations.image_url({}, post), job.entries.get(annotations.key(post))
+                old = old if old and loose(old) and not redo else None  # only its boxes are to be fitted
                 try:
                     if data is None:  # downloaded: on to a detector
                         data, rel = f.result()
-                        pending[detect_pool.submit(_detect, detectors, data)] = (job, post, data, rel)
+                        pending[detect_pool.submit(_detect, detectors, data, old)] = (job, post, data, rel)
                         continue
                     entry = {"url": url, **f.result()}
                     if keep_images and not annotations.check(entry, cfg)["problem"]:
                         entry["image"] = rel or _keep(job.folder, annotations.key(post), data)
                 except Exception as e:  # a bad download or image: recorded on the post, the run goes on
                     entry = {"url": url, "error": f"{type(e).__name__}: {e}", "kind": imgutil.error_kind(e)}
-                job.add(post, entry)
+                if old and entry.get("kind") in RETRY:
+                    job.keep()  # it's good, if loose: not given up for a timeout; the next run tries again
+                else:
+                    job.add(post, entry)
                 done += 1
                 progress(done, len(todo))
             if time.time() - saved_at > SAVE_EVERY:
@@ -144,9 +161,12 @@ def round_robin(lists: list[list]) -> list:
     return [lst[i] for i in range(max(map(len, lists), default=0)) for lst in lists if i < len(lst)]
 
 
-def _detect(detectors: queue.SimpleQueue, data: bytes) -> dict:
-    """Image bytes → {"w", "h", "lines", "blocks"}, with a detector no other thread is using."""
+def _detect(detectors: queue.SimpleQueue, data: bytes, old: dict | None = None) -> dict:
+    """Image bytes → {"w", "h", "lines", "blocks", "fitted"}, with a detector no other thread is using.
+    old: the post's entry, if only its boxes are to be fitted."""
     img = imgutil.decode(data)
+    if old and img.shape[:2] == (old["h"], old["w"]):  # else VK sends another size now: found again
+        return fit_boxes(img, {k: old[k] for k in ("w", "h", "lines", "blocks")})
     detector = detectors.get()
     try:
         return {"w": img.shape[1], "h": img.shape[0], **detector(img)}

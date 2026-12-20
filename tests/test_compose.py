@@ -68,6 +68,23 @@ class MakeMeme(unittest.TestCase):
         compose.erase(img, entry, 0)
         self.assertLess(time.perf_counter() - t, 2.0)
 
+    def test_margin_is_the_sum_of_its_parts(self):
+        img, entry = donor_image()  # 300×300, the block 200×50 at 50, 100
+        size = lambda **m: compose.cut(img, entry, 0, compose.check_margin(m)).shape[:2]
+        self.assertEqual(size(), (54, 204), "2 px by default")
+        self.assertEqual(size(margin_px=0), (50, 200), "just the text")
+        self.assertEqual(size(margin_px=0, margin_image=1), (56, 206), "3 px")
+        self.assertEqual(size(margin_px=0, margin_block=10), (60, 210), "5 px: of the block's height")
+        self.assertEqual(size(margin_px=2, margin_image=1, margin_block=10), (70, 220))
+        self.assertEqual(size(margin_px=1000), (300, 300), "not beyond the image")
+
+    def test_bad_margin(self):
+        self.assertEqual(compose.check_margin(None), {"margin_px": 2, "margin_image": 0, "margin_block": 0})
+        for bad in ({"margin_px": -1}, {"margin_image": 101}, {"margin_block": "5"}, {"margin_px": True},
+                    {"margin_px": float("nan")}, {"px": 1}, [2]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                compose.check_margin(bad)
+
     def test_needs_one_donor_per_block(self):
         base, entry = base_image()
         with self.assertRaises(ValueError):

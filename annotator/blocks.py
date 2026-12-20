@@ -4,7 +4,8 @@ The detector finds text *lines*. A caption written in several lines must be one 
 replaces it as a whole, so lines are merged when they look like one paragraph (similar letter size,
 overlapping horizontally, a small vertical gap) or like pieces of one line (side by side, a small gap).
 Merging is transitive: a paragraph of any number of lines becomes one block.
-Tuned on real memes, see tests/test_blocks.py.
+Tuned on real memes, see tests/test_blocks.py, with the detector's own boxes: they're fitted to the letters
+(tighten.py) after the grouping, as "все" would then be a much lower line than "Трёх".
 """
 from statistics import mean
 
@@ -49,14 +50,25 @@ def group_lines(lines: list[dict]) -> list[dict]:
     blocks = []
     for ids in groups.values():
         rows = _rows(lines, ids)
-        boxes = [lines[i]["box"] for i in ids]
         blocks.append({
-            "box": [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)],
+            "box": _union([lines[i]["box"] for i in ids]),
             "lines": [i for row in rows for i in row],
             "text": "\n".join(" ".join(t for i in row if (t := lines[i].get("text", ""))) for row in rows).strip(),
             "score": round(mean(lines[i].get("score", 0.0) for i in ids), 3),
         })
     return sorted(blocks, key=lambda b: (b["box"][1], b["box"][0]))
+
+
+def fit(blocks: list[dict], lines: list[dict]) -> None:
+    """Set the blocks' boxes to the union of their lines' boxes again, after those have changed, and sort
+    the blocks by them."""
+    for b in blocks:
+        b["box"] = _union([lines[i]["box"] for i in b["lines"]])
+    blocks.sort(key=lambda b: (b["box"][1], b["box"][0]))
+
+
+def _union(boxes: list) -> list:
+    return [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)]
 
 
 def _rows(lines: list[dict], ids: list[int]) -> list[list[int]]:

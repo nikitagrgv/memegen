@@ -21,9 +21,9 @@ Each is a local web page; start it with its `run_*.bat` / `run_*.sh` (or `python
 | App | Port | What it does |
 |---|---|---|
 | collector  | 8765 | Fetches a group's wall (or a period of it) into a named dataset, and shows its posts |
-| annotator  | 8766 | Downloads the images of posts with exactly one image and finds the text blocks on them, for one or more datasets at a time; shows the boxes and why posts aren't used; validation settings (max text blocks, max text area etc.) |
-| combinator | 8767 | Bakes the usable posts of one or more datasets into one file (options: watermarks, text block area, characters per text block, text blocks per post, duplicates, debug data); then takes a base post and one text donor per text block of it from that file, by hand or 🎲, and creates the meme. Lists the baked files, to use, download or delete |
-| poster     | 10889 | Makes a series of random memes from the chosen datasets (with the combinator's options) and posts them to the VK community: postponed, one every so often, or right away; optionally with links to the original posts |
+| annotator  | 8766 | Downloads the images of posts with exactly one image and finds the text blocks on them (boxes right around the letters), for one or more datasets at a time; shows the boxes and why posts aren't used; validation settings (max text blocks, max text area etc.) |
+| combinator | 8767 | Bakes the usable posts of one or more datasets into one file (options: watermarks, text block area, characters per text block, text blocks per post, duplicates, debug data); then takes a base post and one text donor per text block of it from that file, by hand or 🎲, and creates the meme (option: how much margin to cut out around the donors' text). Lists the baked files, to use, download or delete |
+| poster     | 10889 | Makes a series of random memes from the chosen datasets (with the combinator's options) and posts them to the VK community: postponed, one every so often (optionally into the gaps left by deleted posts first), or right away; optionally with links to the original posts |
 
 The order: collect → annotate → bake & combine, or post. A baked file is all a server needs to make memes: copy it from
 `baked/` and read it with `bake.Bake` (`random_meme()`, `entry()`; see bake.py).

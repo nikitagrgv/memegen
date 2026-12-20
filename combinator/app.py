@@ -14,6 +14,7 @@ import re
 from pathlib import Path
 
 import bake
+import compose
 import memes
 from webui.server import AppHandler, image_src, serve
 
@@ -23,7 +24,8 @@ class Handler(AppHandler):
 
     def get(self, path, query):
         if path == "/api/bakes":
-            return self.send_json(200, {"bakes": bake.list_all(), "options": bake.options_spec(), "dir": bake.DIR.name})
+            return self.send_json(200, {"bakes": bake.list_all(), "options": bake.options_spec(),
+                                        "margin": bake.options_spec(compose.MARGIN), "dir": bake.DIR.name})
         if path == "/api/pool":
             return self._pool(query.get("bake", ""))
         if path.startswith("/baked/"):
@@ -82,9 +84,10 @@ class Handler(AppHandler):
 
 
 def create(req: dict) -> dict:
-    """{"bake": key, "base": post, "blocks": [base block ids to replace], "donors": [{"post", "block"}]}
-    (posts and blocks as numbered in the bake) → memes.create()."""
-    return memes.create(bake.load(req["bake"]), req["base"], list(req["blocks"]), [(d["post"], d["block"]) for d in req["donors"]])
+    """{"bake": key, "base": post, "blocks": [base block ids to replace], "donors": [{"post", "block"}],
+    "margin": {compose.MARGIN}} (posts and blocks as numbered in the bake) → memes.create()."""
+    return memes.create(bake.load(req["bake"]), req["base"], list(req["blocks"]),
+                        [(d["post"], d["block"]) for d in req["donors"]], req.get("margin"))
 
 
 def main() -> None:
