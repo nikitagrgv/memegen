@@ -392,11 +392,11 @@ async function refreshBakes() {
 }
 
 const optionsText = o => [(o.min_area > 0 || o.max_area < 100) && `area ${o.min_area}–${o.max_area}%`, `characters ${o.min_chars}–${o.max_chars}`, `blocks ${o.min_blocks}–${o.max_blocks}`,
-  o.skip_watermarks ? 'no watermarks' : 'with watermarks', o.skip_duplicates ? 'no duplicates' : 'with duplicates', o.debug && 'debug data'].filter(Boolean).join(' · ');
+  o.skip_watermarks ? 'no watermarks or noise' : 'with watermarks and noise', o.skip_duplicates ? 'no duplicates' : 'with duplicates', o.debug && 'debug data'].filter(Boolean).join(' · ');
 
 const skippedText = b => `${fmtInt(b.usable)} usable posts, left out: ` +
   `${fmtInt(b.skipped.chars)} by characters, ${fmtInt(b.skipped.blocks)} by text blocks, ` +
-  `${fmtInt(b.skipped.watermarks ?? 0)} with only watermarks, ${fmtInt(b.skipped.area ?? 0)} by area, ${fmtInt(b.skipped.duplicates)} duplicates, ${fmtInt(b.skipped.unfit)} unfit\n` +
+  `${fmtInt(b.skipped.watermarks ?? 0)} with only watermarks or noise, ${fmtInt(b.skipped.area ?? 0)} by area, ${fmtInt(b.skipped.duplicates)} duplicates, ${fmtInt(b.skipped.unfit)} unfit\n` +
   b.datasets.map(d => `${d.name}: ${fmtInt(d.baked)} of ${fmtInt(d.usable)}`).join('\n');
 
 // Outdated bakes are never found again (baking now makes a new one); the one in use stays.

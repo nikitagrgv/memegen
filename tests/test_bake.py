@@ -167,7 +167,7 @@ class Options(Base):
     def test_watermarks(self):
         self.dataset("ds", [
             (post(1), entry(caption(100, "@memepaga"), caption(300, "Первый текст"), caption(500, "Второй текст"))),
-            (post(2), entry(caption(100, "Группа\n@group"))),       # nothing else: the post is left out
+            (post(2), entry(caption(100, "Группа\n@group"), caption(300, "54 4,4K 51,2K"))),  # nothing else: the post is left out
             (post(3), entry(caption(100, "Третий текст"))),
         ])
         info = bake.bake(["ds"], {"max_blocks": 2, "debug": True})  # the watermark isn't counted
@@ -176,7 +176,7 @@ class Options(Base):
         self.assertEqual([[b["text"] for b in e["blocks"]] for e in es], [["Первый текст", "Второй текст"], ["Третий текст"]])
         self.assertEqual(es[0]["blocks"][0]["src"], 1, "the block's id in the annotations")
         kept = bake.bake(["ds"], {"skip_watermarks": False})
-        self.assertEqual((kept["posts"], kept["blocks"]), (3, 5))
+        self.assertEqual((kept["posts"], kept["blocks"]), (3, 6))
 
     def test_block_area(self):
         small = lambda y, x1=151: ([100, y, x1, y + 17], "ETHIGH", None)  # 0.11% of the image

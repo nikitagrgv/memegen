@@ -14,7 +14,7 @@ Base posts and donors may come from two bakes, e.g. of the same datasets with ot
     base, donors = b.random_meme(donors_from=d)   # the donors are numbered as in d
 
 A post is baked when it passes the annotator's validation (settings.py, annotations.check()) and the
-bake options (OPTIONS). Only its text blocks are kept, without watermarks (watermark.py) and too small or too
+bake options (OPTIONS). Only its text blocks are kept, without watermarks and noise (watermark.py) and too small or too
 big ones, numbered 0.. top to bottom as in the annotations: every block of a baked post is one to replace,
 and one to give away.
 
@@ -80,9 +80,10 @@ DUP_MIN = 8  # posts are duplicates when their text is the same, and at least th
 
 # name: (default, min, max, label, help), in the order the options apply; min and max are None for on/off options
 OPTIONS = {
-    "skip_watermarks": (True, None, None, "Skip watermarks",
-                        "Text blocks with a group's or an author's name (now: any with an @) are neither replaced nor used "
-                        "as donors, and aren't counted by the limits below. A post with no other text is left out"),
+    "skip_watermarks": (True, None, None, "Skip watermarks and noise",
+                        "Text blocks with a group's or an author's name (any with @, ТГ:, ТГК:, vk.com or vk.ru), and those of only "
+                        "numbers and single letters (likes, dates: “54 4,4K 51,2K”), are neither replaced nor used as donors, and "
+                        "aren't counted by the limits below. A post with no other text is left out"),
     "min_area": (0.5, 0.0, 100.0, "Min block area, %",
                  "Text blocks that cover less of the image than this are neither replaced nor used as donors, and aren't "
                  "counted by the limits below: usually noise. A post with no other text is left out"),
@@ -260,7 +261,7 @@ def bake(names, options: dict | None = None, status=None) -> dict:
 def _post(ds: int, p: dict, e: dict, texts: list[int], options: dict) -> tuple[str | None, dict | None]:
     """(None, the post's record and what the index needs), or (why it's left out, None)."""
     if options["skip_watermarks"]:
-        texts = [i for i in texts if not watermark.is_watermark(e["blocks"][i], e)]
+        texts = [i for i in texts if not (watermark.is_watermark(e["blocks"][i], e) or watermark.is_noise(e["blocks"][i]))]
         if not texts:
             return "watermarks", None
     texts = [i for i in texts if options["min_area"] <= _area(e["blocks"][i], e) <= options["max_area"]]
