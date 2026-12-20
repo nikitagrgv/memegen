@@ -7,6 +7,7 @@ const BATCH = 24;   // cards rendered per infinite-scroll step
 const state = {
   name: '', posts: [], postCount: 0, skipped: {}, spec: null,
   toProcess: [],   // names of the datasets ticked for processing
+  order: { by: 'date', desc: true, metric: 'likes', n: 10 },   // which posts to process first (ordering.py)
   shown: [], rendered: 0, show: 'usable', sort: 'likes', lines: false,
 };
 
@@ -217,12 +218,30 @@ $('ds-select').addEventListener('change', e => e.target.value ? loadDataset(e.ta
 
 // ---------------------------------------------------------------- processing
 
+function renderOrder() {
+  const o = state.order;
+  if (o.by !== 'random' && o.by !== 'date' && o.by !== 'outstanding' && !METRICS[o.by]) o.by = 'date';   // a reaction type that's gone
+  if (!METRICS[o.metric]) o.metric = 'likes';
+  $('order').value = o.by;
+  $('order-metric').value = o.metric;
+  $('order-n').value = o.n;
+  $('order-dir').textContent = directionLabel(o.by, o.desc);
+  $('order-dir').hidden = o.by === 'random';
+  $('order-outstanding').hidden = o.by !== 'outstanding';
+}
+const setOrder = change => { Object.assign(state.order, change); renderOrder(); savePrefs(); };
+$('order').addEventListener('change', e => setOrder({ by: e.target.value, desc: true }));
+$('order-dir').addEventListener('click', () => setOrder({ desc: !state.order.desc }));
+$('order-metric').addEventListener('change', e => setOrder({ metric: e.target.value }));
+$('order-n').addEventListener('change', e => setOrder({ n: Math.max(1, Math.min(1000, parseInt(e.target.value, 10) || 10)) }));
+
 let aborter = null;
 function setRunning(on) {
   $('run').textContent = on ? 'Stop' : 'Process';
   $('run').classList.toggle('stop', on);
   for (const input of $('ds-list').querySelectorAll('input')) input.disabled = on;
   for (const input of $('retry').querySelectorAll('input')) input.disabled = on;
+  for (const el of $('order-controls').querySelectorAll('select, button, input')) el.disabled = on;
 }
 
 $('run').addEventListener('click', async () => {
@@ -236,7 +255,8 @@ $('run').addEventListener('click', async () => {
   try {
     const res = await fetch('/api/process', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ names, redo: $('redo').checked, retry: retryKinds(), keep_images: $('keep-images').checked }),
+      body: JSON.stringify({ names, redo: $('redo').checked, retry: retryKinds(), keep_images: $('keep-images').checked,
+                             order: state.order }),
       signal: aborter.signal,
     });
     if (!res.ok) throw new Error(`server returned ${res.status}`);
@@ -301,7 +321,7 @@ function savePrefs() {
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify({
       name: state.name, process: state.toProcess, retry: retryKinds(), show: state.show, sort: state.sort, lines: state.lines,
-      keepImages: $('keep-images').checked,
+      keepImages: $('keep-images').checked, order: state.order,
     }));
   } catch { /* storage unavailable: prefs are optional */ }
 }
@@ -313,6 +333,7 @@ function savePrefs() {
   if (FILTERS[prefs.show] || NOT_USABLE[why]) state.show = prefs.show;
   if (SORTS[prefs.sort]) state.sort = prefs.sort;
   state.lines = !!prefs.lines;
+  Object.assign(state.order, prefs.order);
   renderReasons();   // the show options for each reason
   $('sort').value = state.sort;
   $('show-lines').checked = state.lines;
@@ -323,7 +344,10 @@ function savePrefs() {
   clearDataset();
   const untouched = loadReq;   // changes if the user picks a dataset before the list arrives
   try {
-    const r = await api('/api/settings');
+    const [r, { reactions }] = await Promise.all([api('/api/settings'), api('/api/reactions')]);
+    buildMetrics(reactions);
+    fillSortSelects($('order'), $('order-metric'), [['random', 'Random']]);
+    renderOrder();
     state.spec = r.spec;
     renderSettings(r.settings);
   } catch (err) {

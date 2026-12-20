@@ -20,6 +20,15 @@
   <div class="row">
     <button id="run" type="button" class="primary big" disabled
             title="Download the images of the ticked datasets' posts with exactly one image and find the text blocks on them">Process</button>
+    <span id="order-controls" class="order-controls">
+      <label title="Which posts of a dataset to process first: matters if you stop before the end. Several datasets are still done in turns, an image of each. Posts without a value (e.g. old ones have no views) come last">Order
+        <select id="order"></select></label>
+      <button id="order-dir" type="button" class="ghost" title="Toggle order"></button>
+      <span id="order-outstanding" class="order-controls" title="Outstanding = the post's metric ÷ the mean of it over the neighbor posts before and after (by time)" hidden>
+        <label>by <select id="order-metric"></select></label>
+        <label>± <input id="order-n" type="number" min="1" max="1000" value="10"> posts</label>
+      </span>
+    </span>
     <label class="check" title="Find the text again on posts that already have results, failed ones included">
       <input type="checkbox" id="redo"> redo processed posts
     </label>

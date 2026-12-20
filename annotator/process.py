@@ -8,6 +8,8 @@ its image address changed (the dataset was fetched again). Entries from before t
 letters (no "fitted") get just that done, without looking for the text again.
 Results are saved every few seconds: a stopped run keeps what it did.
 
+A dataset's posts are done newest first, or in another order (ordering.py): that matters when a run is
+stopped before the end, e.g. "random" then leaves a fair sample of the posts, and "likes" the best ones.
 Several datasets are done in turns, one image of each (round robin), so all of them move on at once.
 Downloads and text detection are separate thread pools working at the same time: images are
 downloaded a few ahead of the detectors, so both the network and the CPU are kept busy.
@@ -21,6 +23,7 @@ from pathlib import Path
 import annotations
 import datasets
 import imgutil
+import ordering
 import settings
 from annotator.detect import INFO, Detector, fit_boxes
 
@@ -39,11 +42,11 @@ EXTS = (".jpg", ".png", ".webp", ".gif")
 class Job:
     """One dataset of a run: its posts to do, and its annotations."""
 
-    def __init__(self, name: str, redo: bool, retry: frozenset):
+    def __init__(self, name: str, redo: bool, retry: frozenset, order: dict | None = None):
         ds = datasets.load(name)
         self.name, self.folder = ds.name, datasets.folder(ds.name)
         self.entries = annotations.load(ds.name)
-        self.posts = {annotations.key(p): p for p in ds.posts if annotations.single_image(p)}
+        self.posts = {annotations.key(p): p for p in ordering.arrange(ds.posts, order) if annotations.single_image(p)}
         for k, e in self.entries.items():  # entries from before "url" was stored
             if "url" not in e and k in self.posts:
                 e["url"] = annotations.image_url(e, self.posts[k])
@@ -84,15 +87,16 @@ def loose(entry: dict) -> bool:
 
 
 def run(names: list[str] | str, redo: bool = False, retry=RETRY, keep_images: bool = True,
-        status=print, progress=lambda done, total: None) -> dict:
+        order: dict | None = None, status=print, progress=lambda done, total: None) -> dict:
     """Annotate the datasets, in turns. redo: find the text again on posts that already have results.
     retry: the kinds of errors (imgutil.ERROR_KINDS) of failed posts to try again.
+    order: which posts of a dataset first, see ordering.py; newest first by default.
     An exception from progress() (e.g. the page went away) stops the run; what was done is saved.
     → {"processed", "failed", "removed": totals, "datasets": {name: the same for that dataset}}"""
     jobs: dict[str, Job] = {}
     for name in [names] if isinstance(names, str) else names:
         status(f"Loading “{name}”…")
-        job = Job(name, redo, frozenset(retry))
+        job = Job(name, redo, frozenset(retry), order)
         jobs.setdefault(job.name, job)  # the same dataset named twice is done once
     cfg = settings.load()
     todo = round_robin([[(job, p) for p in job.todo] for job in jobs.values()])

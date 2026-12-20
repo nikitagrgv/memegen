@@ -4,42 +4,7 @@ const BATCH = 30;                       // posts rendered per infinite-scroll st
 const PREFS_KEY = 'memebot.collector.prefs';
 const EMPTY_HINT = 'Choose a dataset above, or fetch a new one from a VK group.';
 
-// ---------------------------------------------------------------- metrics
-
-// VK omits the "reactions" field when a post has none, so missing rx means "no reactions" (if likes are known).
-const rxOf = p => p.rx || (p.likes == null ? null : {});
-
-const COUNTS = {
-  likes:    { label: 'Likes',    get: p => p.likes },   // VK's like counter = total of all reactions
-  comments: { label: 'Comments', get: p => p.comments },
-  reposts:  { label: 'Reposts',  get: p => p.reposts },
-  views:    { label: 'Views',    get: p => p.views ?? null },
-};
-const RATIOS = [
-  ['likes', 'views', 'Likes per view'],
-  ['comments', 'views', 'Comments per view'],
-  ['reposts', 'views', 'Reposts per view'],
-  ['comments', 'likes', 'Comments per like'],
-  ['reposts', 'likes', 'Reposts per like'],
-];
-
-let METRICS = {};   // key -> { label, kind: 'count' | 'ratio', group, get(post) -> number | null }
-
-function buildMetrics(reactionTypes) {
-  METRICS = {};
-  for (const [k, m] of Object.entries(COUNTS)) METRICS[k] = { ...m, kind: 'count', group: 'Counts' };
-  for (const [a, b, label] of RATIOS) {
-    METRICS[`${a}/${b}`] = {
-      label, kind: 'ratio', group: 'Ratios',
-      get: p => { const x = COUNTS[a].get(p), y = COUNTS[b].get(p); return x == null || !y ? null : x / y; },
-    };
-  }
-  for (const [id, r] of Object.entries(reactionTypes || {})) {
-    if (id === '0') continue;   // the plain ♥ Like is ~all of the likes counter, so sorting by it adds nothing
-    METRICS[`rx:${id}`] = { label: `“${r.title}” reactions`, kind: 'count', group: 'Reaction types',
-                            get: p => { const rx = rxOf(p); return rx && (rx[id] || 0); } };
-  }
-}
+// ---------------------------------------------------------------- outstanding posts
 
 // Each post's value divided by the mean value of N posts before and N after it (in time order).
 function outstanding(posts, get, n) {
@@ -329,22 +294,7 @@ function renderGroup(m) {
 
 function buildSortSelects() {
   const sort = $('sort'), om = $('o-metric');
-  sort.innerHTML = '';
-  om.innerHTML = '';
-  sort.append(new Option('Date', 'date'));
-  const groups = {};
-  for (const [k, m] of Object.entries(METRICS)) (groups[m.group] ||= []).push(new Option(m.label, k));
-  for (const [label, opts] of Object.entries(groups)) {
-    const og = document.createElement('optgroup');
-    og.label = label;
-    og.append(...opts);
-    sort.append(og);
-    om.append(og.cloneNode(true));
-  }
-  const special = document.createElement('optgroup');
-  special.label = 'Special';
-  special.append(new Option('Outstanding', 'outstanding'));
-  sort.append(special);
+  fillSortSelects(sort, om);
   $('th-metric').innerHTML = sort.innerHTML;   // the threshold can use every sort option
 
   if (!isKnownKey(state.sort)) state.sort = 'date';
@@ -358,7 +308,7 @@ function buildSortSelects() {
 function updateSortUI() {
   const date = state.sort === 'date';
   const usesOut = state.sort === 'outstanding' || (state.th.on && state.th.metric === 'outstanding');
-  $('dir').textContent = state.desc ? (date ? '↓ newest first' : '↓ highest first') : (date ? '↑ oldest first' : '↑ lowest first');
+  $('dir').textContent = directionLabel(state.sort, state.desc);
   $('outstanding-opts').hidden = !usesOut;
 
   const missing = state.sorted.filter(x => !isNum(x.s)).length;

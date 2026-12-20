@@ -140,12 +140,23 @@ class Run(unittest.TestCase):
         process.DETECT_WORKERS, process.AHEAD = 1, 1  # one image at a time: downloads in the order of the run
         result = process.run(["ds", "OTHER", "ds"], status=lambda t: None)
         self.assertEqual([u.split("/")[-1] for u in self.downloads],
-                         ["1.jpg", "10.jpg", "2.jpg", "11.jpg", "3.jpg", "12.jpg", "13.jpg"])
+                         ["3.jpg", "13.jpg", "2.jpg", "12.jpg", "1.jpg", "11.jpg", "10.jpg"], "newest first in each")
         self.assertEqual((result["processed"], list(result["datasets"])), (7, ["ds", "other"]))
         self.assertEqual(result["datasets"]["other"], {"processed": 4, "failed": 0, "removed": 0})
         self.assertEqual(sorted(annotations.load("ds")), ["-1_1", "-1_2", "-1_3"])
         self.assertEqual(len(annotations.load("other")), 4)
         self.assertEqual(len(list((datasets.folder("other") / "images").iterdir())), 4)
+
+    def test_order(self):
+        posts = [{**post(i, USABLE_W), "likes": likes} for i, likes in ((1, 5), (2, 9), (3, 1), (4, 7))]
+        process.DETECT_WORKERS, process.AHEAD = 1, 1
+        for order, want in ((None, "4321"), ({"by": "likes"}, "2413"), ({"by": "date", "desc": False}, "1234")):
+            datasets.save("ds", {}, posts)
+            self.downloads.clear()
+            process.run("ds", redo=True, keep_images=False, order=order, status=lambda t: None)
+            self.assertEqual("".join(u.split("/")[-1][0] for u in self.downloads), want)
+        with self.assertRaises(ValueError):
+            process.run("ds", order={"by": "size"}, status=lambda t: None)
 
     def test_detection_runs_in_parallel(self):
         datasets.save("big", {}, [post(i, USABLE_W) for i in range(8)])

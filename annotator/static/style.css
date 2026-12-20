@@ -8,6 +8,9 @@
 span.reason { cursor: help; }
 .retry { gap: 4px 10px; flex-wrap: wrap; cursor: default; }
 .retry label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.order-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.order-controls[hidden] { display: none; }
+#order-n { width: 72px; }
 .settings-fields { display: flex; flex-wrap: wrap; gap: 8px 16px; }
 .settings-fields label { display: flex; align-items: center; gap: 6px; color: var(--muted); cursor: help; }
 .settings-fields input { width: 80px; }

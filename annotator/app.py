@@ -14,6 +14,7 @@ from pathlib import Path
 import annotations
 import datasets
 import imgutil
+import ordering
 import settings
 from annotator import process
 from webui.server import AppHandler, image_src, serve
@@ -29,6 +30,9 @@ class Handler(AppHandler):
             return self._annotations(query.get("name", ""))
         if path == "/api/settings":
             return self._settings()
+        if path == "/api/reactions":  # of all the datasets, to order posts by: {id: {"title", "icon"}}
+            return self.send_json(200, {"reactions": {k: r for m in datasets.list_all()
+                                                      for k, r in (m.get("reactions") or {}).items()}})
         return False
 
     def post(self, path, body):
@@ -74,7 +78,8 @@ class Handler(AppHandler):
                                     "skipped": skipped})
 
     def _process(self, req: dict) -> None:
-        """{"names": [datasets, done in turns], "redo", "retry": [kinds of errors], "keep_images"}"""
+        """{"names": [datasets, done in turns], "redo", "retry": [kinds of errors], "keep_images",
+        "order": see ordering.py}"""
         if not RUNNING.acquire(blocking=False):
             return self.emit(type="error", message="Already processing (in another tab?)")
         try:
@@ -86,10 +91,11 @@ class Handler(AppHandler):
                 return self.emit(type="error", message=f"retry: kinds of errors, from {', '.join(imgutil.ERROR_KINDS)}")
             try:
                 names = [datasets.load_meta(n)["name"] for n in names]
+                order = ordering.check(req.get("order"))
             except (FileNotFoundError, ValueError) as e:
                 return self.emit(type="error", message=str(e))
             result = process.run(names, redo=bool(req.get("redo")), retry=frozenset(retry),
-                                 keep_images=req.get("keep_images") is not False,
+                                 keep_images=req.get("keep_images") is not False, order=order,
                                  status=lambda text: self.emit(type="status", text=text),
                                  progress=lambda d, t: self.emit(type="progress", done=d, total=t))
             print(f"Annotated {', '.join(names)}: {result}")
