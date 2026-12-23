@@ -219,6 +219,27 @@ class Run(Base):
                 process.post(bad, process.Plan())
         self.assertEqual(self.posted, [])
 
+    def test_memes_made_before(self):
+        names = [f"2026122{i}-101500--1_{i}.jpg" for i in range(5)]
+        for i, name in enumerate(names):
+            (memes.OUTPUT / name).write_bytes(b"jpg")
+            (memes.OUTPUT / name).with_suffix(".json").write_text(json.dumps({"base": {"key": f"-1_{i}"}, "donors": [{"key": "-2_7"}]}), "utf-8")
+        start = int(time.time()) // 60 * 60 + 6000
+        self.post_all([{"file": names[1]}], start)
+        self.post_all([{"file": names[3]}], now=True)
+        with open(memes.OUTPUT / process.LOG, "a", encoding="utf-8") as f:
+            f.write('{"broken\n[]\n')
+        r = process.saved(10)
+        self.assertEqual(([m["file"] for m in r["memes"]], r["total"]), (names[::-1], 5), "the newest first")
+        self.assertEqual(r["memes"][0]["sources"], ["https://vk.com/wall-1_4", "https://vk.com/wall-2_7"])
+        self.assertEqual([m["posted"] and m["posted"]["publish_at"] for m in r["memes"]], [None, None, None, start, None])
+        self.assertEqual([bool(m["posted"]) for m in r["memes"]], [False, True, False, True, False])
+        r = process.saved(2, unposted=True)
+        self.assertEqual(([m["file"] for m in r["memes"]], r["total"]), ([names[4], names[2]], 3))
+        self.assertEqual([m["file"] for m in process.saved(2, before=names[2], unposted=True)["memes"]], [names[0]], "goes on from there")
+        (memes.OUTPUT / names[4]).with_suffix(".json").unlink()
+        self.assertEqual(process.saved(1)["memes"][0]["sources"], [])
+
     def test_last_postponed_asks_vk(self):
         pages = {0: {"count": 101, "items": [{"date": 50 + i} for i in range(100)]}, 100: {"count": 101, "items": [{"date": 7}]}}
         vk = mock.Mock(call=lambda method, **p: pages[p["offset"]])
@@ -360,6 +381,12 @@ class Server_(unittest.TestCase):
             self.assertEqual([self.send(f"/api/gaps{q}")[0] for q in ("", "?period=x", "?period=5")], [400] * 3)
         with mock.patch.object(process, "gaps", side_effect=vk_client.VKError(5, "no")):
             self.assertEqual(self.send("/api/gaps?period=7200")[0], 502)
+
+    def test_memes_made_before(self):
+        with mock.patch.object(process, "saved", lambda *a: {"asked": a}):
+            self.assertEqual(json.loads(self.send("/api/memes")[1])["asked"], [60, None, False])
+            self.assertEqual(json.loads(self.send("/api/memes?count=5&before=x.jpg&unposted=1")[1])["asked"], [5, "x.jpg", True])
+            self.assertEqual(self.send("/api/memes?count=x")[0], 400)
 
     def test_expired_key(self):
         self.file.write_text(json.dumps({**KEY, "expires": 1}), "utf-8")

@@ -75,6 +75,11 @@ def create(b: bake.Bake, base: int, blocks: list[int], donors: list[tuple[int, i
     return {"file": f"{stem}.jpg", "url": f"/output/{urllib.parse.quote(stem)}.jpg", "recipe": recipe}
 
 
+def saved() -> list[str]:
+    """The files of the memes made so far, the newest first."""
+    return sorted((p.name for p in OUTPUT.glob("*.jpg") if re.fullmatch(r"\d{8}-\d{6}-[\w.~-]+\.jpg", p.name)), reverse=True)
+
+
 def served_image(path: str) -> Path | None:
     """The meme at an app's address /output/<file>.jpg; None if it isn't such an address."""
     name = urllib.parse.unquote(path.removeprefix("/output/"))

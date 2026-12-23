@@ -28,6 +28,16 @@ class Effects(unittest.TestCase):
                     np.testing.assert_array_equal(a, self.a, "the pictures aren't changed")
                     np.testing.assert_array_equal(b, self.b)
 
+    def test_no_jumps_at_the_ends(self):
+        y, x = np.mgrid[0:320, 0:180]
+        a, b = (np.uint8(np.stack((x + k, y / 2 + k, (x + y) / 3), 2)) for k in (0, 70))  # smooth, so a small move is a small change
+        for name, e in EFFECTS.items():
+            for seed in range(4):
+                with self.subTest(effect=name, seed=seed):
+                    draw = e.make(random.Random(seed))
+                    for t, img in ((0.002, a), (0.998, b)):
+                        self.assertLess(np.abs(draw(a, b, t).astype(int) - img).mean(), 6)
+
     def test_every_effect_has_a_sound(self):
         for name, e in EFFECTS.items():
             self.assertIn(e.sound, sfx.SOUNDS, name)

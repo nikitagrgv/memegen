@@ -1,5 +1,5 @@
 'use strict';
-// Poster page: make new memes and post them, or only show them and post the ones that are liked; right away
+// Poster page: make new memes and post them, or only show them (or some made before) and post the ones that are liked; right away
 // or postponed, one after another. What's to be posted goes through a queue, so memes can be made meanwhile.
 // Opened inside VK (as the page of our mini app) it first gets a key for uploading photos and hands it to the
 // server on this PC, which keeps the settings too.
@@ -169,7 +169,7 @@ function renderForm() {
   $('run').disabled = !state.selected.length || !canPost;
   $('dry').disabled = !state.selected.length;
   $('post-shown').disabled = !canPost;
-  $('run').hidden = $('dry').hidden = $('post-shown').hidden = making;
+  $('run').hidden = $('dry').hidden = $('choose').hidden = $('post-shown').hidden = making;
   if (!shown) $('post-shown').hidden = true;
   $('stop').hidden = !making;
   for (const card of document.querySelectorAll('.card:not(.posted)')) {
@@ -200,7 +200,7 @@ function addCard(p) {
   const el = document.createElement('article');
   el.className = 'card';
   el.dataset.file = p.file;
-  el.innerHTML = `<div class="card-head"><b>${p.n}</b> <span class="when">not posted</span></div>` +
+  el.innerHTML = `<div class="card-head"><b>${p.n}</b> <span class="when">not posted</span>${p.note ? `<span class="end badge" title="It would be posted again">${esc(p.note)}</span>` : ''}</div>` +
     `<a href="${esc(p.image)}" ${NEW_TAB} title="Open full size"><img src="${esc(p.image)}" alt="the meme"></a>` +
     `<div class="card-head acts"><button type="button" data-act="now" title="Publish this meme right now (after those in the queue)">Post</button>` +
     `<button type="button" data-act="postpone" title="Postpone this meme to the Start time, which then moves on by the period; with “fill gaps”, to the first gap if there is one">Postpone</button>` +
@@ -212,7 +212,7 @@ function addCard(p) {
 const postedLink = p => `<a href="${safeUrl(p.url)}" ${NEW_TAB}>${p.publish_at ? `postponed to ${fmtShort(p.publish_at)}` : 'published'}</a>`;
 
 function showPosted(file, p) {
-  const card = document.querySelector(`.card[data-file="${CSS.escape(file)}"]`);
+  const card = cardOf(file);
   if (!card) return;   // other memes are shown by now
   card.classList.remove('queued');
   card.classList.add('posted');
@@ -226,6 +226,44 @@ $('cards').addEventListener('click', e => {
   if (act === 'remove') { card.remove(); renderForm(); }
   else if ($('form').reportValidity()) enqueue([card.dataset.file], planOf(act === 'now'));
 });
+
+// ---------------------------------------------------------------- memes made before
+
+// Those chosen are shown as the new ones are, to be posted the same way.
+const cardOf = file => document.querySelector(`.card[data-file="${CSS.escape(file)}"]`);
+const inQueue = file => queue.some(q => q.file === file);
+
+const grid = memeGrid({
+  list: $('picker-memes'), body: $('picker-body'), end: $('picker-more'),
+  load: async (count, _, last) => {
+    const query = new URLSearchParams({ count, ...(last && { before: last }), ...($('picker-unposted').checked && { unposted: 1 }) });
+    const { memes, total } = await api(`/api/memes?${query}`);
+    return { total, memes: memes.map(m => ({ ...m, note: postedNote(m.posted) })) };
+  },
+  chosen: file => !!cardOf(file) || inQueue(file),
+  toggle: ({ file, sources, note }) => {
+    const card = cardOf(file);
+    if (inQueue(file) || card?.matches('.posted')) return;   // too late to take it off here
+    if (card) card.remove();
+    else addCard({ n: Math.max(0, ...[...document.querySelectorAll('.card b')].map(b => Number(b.textContent))) + 1, file, image: memeUrl(file), sources, note });
+  },
+  changed: total => {
+    $('picker-count').textContent = `${plural(total, 'meme')}, ${fmtInt(unposted().length)} chosen`;
+    $('empty').hidden = !!document.querySelector('.card');
+    renderForm();
+  },
+});
+const postedNote = p => !p ? '' : p.publish_at > now() ? `postponed to ${fmtShort(p.publish_at)}` : `posted ${fmtShort(p.publish_at ?? p.created_at)}`;
+
+$('choose').addEventListener('click', () => { $('picker').hidden = false; grid.open(); });
+$('picker-unposted').addEventListener('change', grid.open);
+function closePicker() {
+  $('picker').hidden = true;
+  grid.close();
+}
+$('picker-close').addEventListener('click', closePicker);
+$('picker').addEventListener('click', e => { if (e.target === $('picker')) closePicker(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('picker').hidden) closePicker(); });
 
 // ---------------------------------------------------------------- the queue
 
@@ -291,7 +329,7 @@ function renderQueue() {
   const { times } = forecast();
   $('queue-row').hidden = !queue.length && !state.posted;
   $('queue').innerHTML = queue.map((q, i) => {
-    const at = times.get(q), src = esc(`/output/${encodeURIComponent(q.file)}`);
+    const at = times.get(q), src = esc(memeUrl(q.file));
     return `<span class="queued-meme${q.posting ? ' posting' : q.error ? ' failed' : ''}"><a href="${src}" ${NEW_TAB}><img src="${src}" alt="a meme in the queue"></a>` +
       `${q.posting ? 'posting…' : q.error ? 'failed' : at ? fmtShort(at) : 'right away'}` +
       (q.posting ? '' : `<button type="button" class="ghost" data-i="${i}" title="Don't post this one: take it off the queue">✕</button>`) + '</span>';

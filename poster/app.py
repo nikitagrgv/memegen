@@ -84,6 +84,11 @@ class Handler(AppHandler):
                 return self.send_json(400, {"error": str(e)})
             except vk_client.VKError as e:
                 return self.send_json(502, {"error": str(e)})
+        if path == "/api/memes":  # ?count, &before=<file>, &unposted=1
+            try:
+                return self.send_json(200, process.saved(int(query.get("count", 60)), query.get("before"), query.get("unposted") == "1"))
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
         if path.startswith("/output/"):
             file = memes.served_image(path)
             return file is not None and self.send_file(file, cache=True)

@@ -6,9 +6,8 @@ Run from the project root:
     python -m shorts --port 9000 --no-browser
 
 The memes are made here, as the poster does (poster/process.py), or chosen from those in output/. The sounds are in
-sounds.py, the transitions in effects.py, the video in render.py, the page's settings in prefs.py.
+sounds.py, the transitions in effects/, the video in render.py, the page's settings in prefs.py.
 """
-import re
 import threading
 from pathlib import Path
 
@@ -21,7 +20,6 @@ from webui.server import AppHandler, serve
 
 # One at a time of each, whatever the number of tabs
 MAKING, FETCHING, RENDERING = threading.Lock(), threading.Lock(), threading.Lock()
-MEME_RE = re.compile(r"\d{8}-\d{6}-[\w.~-]+\.jpg")
 
 
 class Handler(AppHandler):
@@ -31,7 +29,7 @@ class Handler(AppHandler):
         if path == "/api/state":
             return self.send_json(200, {"spec": {group: bake.options_spec(s) for group, s in prefs.SPEC.items()},
                                         "prefs": prefs.load(), "sounds": sounds.library(), "videos": render.videos(),
-                                        "effects": {k: {"label": e.label, "stretch": e.stretch} for k, e in EFFECTS.items()},
+                                        "effects": {k: {"label": e.label, "group": e.group, "stretch": e.stretch} for k, e in EFFECTS.items()},
                                         "fps": render.FPS})
         if path == "/api/memes":
             try:
@@ -105,7 +103,7 @@ class Handler(AppHandler):
 
 def saved_memes(skip: int, count: int) -> dict:
     """The memes in output/, the newest first: {"files", "total"}."""
-    files = sorted((p.name for p in memes.OUTPUT.glob("*.jpg") if MEME_RE.fullmatch(p.name)), reverse=True)
+    files = memes.saved()
     return {"files": files[max(0, skip):][:max(0, count)], "total": len(files)}
 
 

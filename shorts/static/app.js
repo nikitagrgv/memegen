@@ -6,7 +6,7 @@ const state = {
   spec: {},       // settings: group → name → {default, min, max, label, help}
   selected: [],   // dataset names ticked
   sounds: [],     // {id, title, seconds, used, url}, the newest first
-  effects: {},    // transitions: name → {label, stretch}
+  effects: {},    // transitions: name → {label, group, stretch}
   fps: 30,
   videos: [],     // {file, url, seconds, size, created_at, memes, caption}, the newest first
   fresh: null,    // file of the video just made
@@ -15,7 +15,6 @@ const state = {
 };
 
 const rnd = list => list[Math.floor(Math.random() * list.length)];
-const memeUrl = file => `/output/${encodeURIComponent(file)}`;
 const soundOf = id => state.sounds.find(s => s.id === id);
 const fmtSize = bytes => `${(bytes / 1e6).toFixed(1)} MB`;
 
@@ -70,7 +69,7 @@ function videoLength() {
 }
 
 function renderItems() {
-  const effects = Object.entries(state.effects);
+  const effects = Object.entries(state.effects), groups = [...new Set(effects.map(([, e]) => e.group))];
   $('cards').innerHTML = state.items.map((item, i) => {
     const s = soundOf(item.sound);
     return `<article class="card" data-i="${i}">` +
@@ -83,7 +82,8 @@ function renderItems() {
       `<button type="button" class="name${s ? '' : ' none'}" data-act="sound" title="${s ? `${esc(s.title)} · ${s.seconds} s. ` : ''}Choose another sound">${s ? esc(s.title) : 'no sound'}</button>` +
       `<button type="button" data-act="roll-sound" title="Another random sound">🎲</button></div>` +
       `<div class="line">` + (i ? `<select data-act="effect" title="The transition to this meme" aria-label="Transition">` +
-        effects.map(([k, e]) => `<option value="${k}"${k === item.effect ? ' selected' : ''}>${esc(e.label)}</option>`).join('') + `</select>` +
+        groups.map(g => `<optgroup label="${esc(g)}">` + effects.filter(([, e]) => e.group === g).map(([k, e]) =>
+          `<option value="${k}"${k === item.effect ? ' selected' : ''}>${esc(e.label)}</option>`).join('') + '</optgroup>').join('') + `</select>` +
         `<button type="button" data-act="roll-effect" title="Another random transition">🎲</button>` : '<span class="muted">the video starts with it</span>') +
       `</div></article>`;
   }).join('');
@@ -137,17 +137,16 @@ audio.addEventListener('ended', () => showPlaying(null));
 
 // ---------------------------------------------------------------- choosing memes and sounds
 
-const PICK = 60;   // memes to show at a time
-const picker = { kind: '', item: null, shown: 0, total: 0, loading: false };
+const picker = { kind: '', item: null };
 
 function openPicker(kind, title, item = null) {
-  Object.assign(picker, { kind, item, shown: 0, total: 0, loading: false });
+  Object.assign(picker, { kind, item });
   $('picker-title').textContent = title;
   $('picker-search').hidden = kind !== 'sounds';
   $('picker-search').value = '';
   $('picker-count').textContent = '';
-  $('picker-list').className = `pick-${kind}`;
-  $('picker-list').innerHTML = '';
+  $('picker-list').hidden = kind !== 'sounds';
+  $('picker-memes').hidden = kind !== 'memes';
   $('picker').hidden = false;
   $('picker-body').scrollTop = 0;
 }
@@ -155,32 +154,29 @@ function closePicker() {
   if ($('picker').hidden) return;
   $('picker').hidden = true;
   $('picker-list').innerHTML = '';
+  grid.close();
   play(null);
   renderItems();
 }
 
-async function moreMemes() {
-  if ($('picker').hidden || picker.kind !== 'memes' || picker.loading || (picker.shown && picker.shown >= picker.total)) return;
-  picker.loading = true;
-  try {
-    const { files, total } = await api(`/api/memes?skip=${picker.shown}&count=${PICK}`);
-    if (picker.kind !== 'memes') return;
-    picker.shown += files.length || Infinity;   // none: that's all
-    picker.total = total;
-    const inVideo = new Set(state.items.map(i => i.file));
-    $('picker-list').insertAdjacentHTML('beforeend', files.map(f =>
-      `<button type="button" data-file="${esc(f)}"${inVideo.has(f) ? ' class="on"' : ''}><img src="${memeUrl(f)}" loading="lazy" alt="a meme"></button>`).join(''));
-    pickedMemes();
-  } catch (err) {
-    picker.shown = Infinity;
-    $('picker-count').textContent = err.message;
-  }
-  picker.loading = false;
-}
-const pickedMemes = () => { $('picker-count').textContent = `${plural(picker.total, 'meme')}, ${fmtInt(state.items.length)} in the video`; };
-
-$('choose').addEventListener('click', () => { openPicker('memes', 'Click the memes to put into the video'); moreMemes(); });
-new IntersectionObserver(es => { if (es[0].isIntersecting) moreMemes(); }, { root: $('picker-body'), rootMargin: '600px' }).observe($('picker-more'));
+const grid = memeGrid({
+  list: $('picker-memes'), body: $('picker-body'), end: $('picker-more'),
+  load: async (count, shown) => {
+    const { files, total } = await api(`/api/memes?skip=${shown}&count=${count}`);
+    return { memes: files.map(file => ({ file })), total };
+  },
+  chosen: file => state.items.some(i => i.file === file),
+  toggle: ({ file }) => {
+    const i = state.items.findIndex(x => x.file === file);
+    if (i < 0) addMeme(file);
+    else state.items.splice(i, 1);
+  },
+  changed: total => { $('picker-count').textContent = `${plural(total, 'meme')}, ${fmtInt(state.items.length)} in the video`; },
+});
+$('choose').addEventListener('click', () => {
+  openPicker('memes', 'Click the memes to put into the video (with Shift: all up to the one clicked before)');
+  grid.open();
+});
 
 function openSounds(item = null) {
   openPicker('sounds', item ? `Choose a sound for meme ${state.items.indexOf(item) + 1}` : 'All the sounds', item);
@@ -204,13 +200,6 @@ $('picker-search').addEventListener('input', listSounds);
 $('picker-list').addEventListener('click', async e => {
   const b = e.target.closest('button');
   if (!b) return;
-  if (picker.kind === 'memes') {
-    const i = state.items.findIndex(x => x.file === b.dataset.file);
-    if (i < 0) addMeme(b.dataset.file);
-    else state.items.splice(i, 1);
-    b.classList.toggle('on', i < 0);
-    return pickedMemes();
-  }
   const { act, sound } = b.dataset;
   if (act === 'play') play(sound);
   else if (act === 'use') { picker.item.sound = sound || null; closePicker(); }

@@ -187,6 +187,76 @@ function readSettings(spec) {
   return out;
 }
 
+// ---------------------------------------------------------------- choosing among the memes made before
+
+const memeUrl = file => `/output/${encodeURIComponent(file)}`;
+
+// The memes in output/, the newest first, in a grid to choose from; more are loaded as it's scrolled.
+//   list, body, end: the grid, what it's scrolled in, and an element after the grid
+//   load(count, shown, last) → {memes: [{file, note?, ...}], total}: the next ones after `last`, the file of the last one shown
+//   chosen(file) → whether it's marked; toggle(meme): mark it, or not any more, if that's possible; changed(total) is called after
+// Shift+click makes all from the one clicked before the same as that one. → {open(), close(), mark()}
+function memeGrid({ list, body, end, load, chosen, toggle, changed }) {
+  const COUNT = 60, AHEAD = 600;
+  let memes = [], total = 0, run = 0, busy = false, all = true, last = -1;
+
+  const mark = () => { for (const b of list.querySelectorAll('[data-i]')) b.classList.toggle('on', chosen(memes[b.dataset.i].file)); };
+  const near = () => end.getBoundingClientRect().top < body.getBoundingClientRect().bottom + AHEAD;
+
+  async function more() {
+    const mine = run;
+    if (busy || all) return;
+    busy = true;
+    try {
+      do {
+        const r = await load(COUNT, memes.length, memes.at(-1)?.file);
+        if (mine !== run) return;   // closed, or opened again
+        list.insertAdjacentHTML('beforeend', r.memes.map((m, i) => `<div class="pick"><button type="button" data-i="${memes.length + i}">` +
+          `<img src="${memeUrl(m.file)}" loading="lazy" alt="a meme">${m.note ? `<span class="pick-note">${esc(m.note)}</span>` : ''}</button>` +
+          `<a href="${memeUrl(m.file)}" ${NEW_TAB} title="Open full size">⤢</a></div>`).join(''));
+        memes.push(...r.memes);
+        total = r.total;
+        all = r.memes.length < COUNT;
+        mark();
+        changed(total);
+      } while (!all && near());
+    } catch (err) {
+      if (mine !== run) return;
+      all = true;
+      list.insertAdjacentHTML('beforeend', `<p class="error-text">${esc(err.message)}</p>`);
+    } finally {
+      if (mine === run) busy = false;
+    }
+  }
+
+  list.addEventListener('click', e => {
+    const i = Number(e.target.closest('[data-i]')?.dataset.i ?? NaN);
+    if (!memes[i]) return;
+    if (e.shiftKey && memes[last]) {
+      const want = chosen(memes[last].file), step = i > last ? 1 : -1;
+      for (let k = last + step; k !== i + step; k += step) if (chosen(memes[k].file) !== want) toggle(memes[k]);
+    } else toggle(memes[i]);
+    last = i;
+    mark();
+    changed(total);
+  });
+  list.addEventListener('mousedown', e => { if (e.shiftKey) e.preventDefault(); });   // no text selection
+  new IntersectionObserver(es => { if (es[0].isIntersecting) more(); }, { root: body, rootMargin: `${AHEAD}px` }).observe(end);
+
+  function close() {
+    run++;
+    [memes, total, busy, all, last] = [[], 0, false, true, -1];
+    list.innerHTML = '';
+  }
+  function open() {
+    close();
+    all = false;
+    body.scrollTop = 0;
+    more();
+  }
+  return { open, close, mark };
+}
+
 // ---------------------------------------------------------------- status line & progress bar
 
 const statusHooks = [];   // called after every status change

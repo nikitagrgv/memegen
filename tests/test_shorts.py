@@ -220,6 +220,7 @@ class Server_(Folders):
 
     def test_saved_memes(self):
         (memes.OUTPUT / "aaa.jpg").write_bytes(b"not a meme's name")
+        self.assertEqual(memes.saved(), self.files[::-1])
         self.assertEqual(json.loads(self.send("/api/memes")[1]), {"files": self.files[::-1], "total": 2})
         self.assertEqual(json.loads(self.send("/api/memes?skip=1&count=5")[1])["files"], self.files[:1])
         self.assertEqual(self.send("/api/memes?skip=x")[0], 404)

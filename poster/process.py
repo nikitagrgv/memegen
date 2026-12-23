@@ -4,8 +4,8 @@ make() makes them (memes.py) from two bakes of the chosen datasets: base posts a
 each with its own options (the same options: the same bake). Blacklisted posts (blacklist.py) are never the base. A meme
 that can't be made (an image is gone from VK) is replaced with another.
 
-post() uploads and posts (vk_post.py) one meme made earlier, by its file in output/. The page has a queue of them and
-calls it for each, so memes can be made while others are being posted.
+post() uploads and posts (vk_post.py) one meme made earlier, by its file in output/: just now, or in another run of the
+program, see saved(). The page has a queue of them and calls it for each, so memes can be made while others are being posted.
 
 After every postponed post the time for the one after it is saved to data/poster.json {"next_start"}, so the
 next one goes on from there.
@@ -121,6 +121,41 @@ def _sources(recipe: dict) -> list[str]:
 
 def _keys(recipe: dict) -> list[str]:
     return [p["key"] for p in [recipe["base"]] + recipe["donors"]]
+
+
+# ---------------------------------------------------------------- the memes made before
+
+def saved(count: int, before: str | None = None, unposted: bool = False) -> dict:
+    """The memes in output/, the newest first, whoever made them: up to count of them, those older than the file before
+    → {"memes": [{"file", "sources", "posted": {"created_at", "publish_at"} of its last post, or None}], "total": how many
+    there are}. unposted: only those never posted."""
+    posted = _posted()
+    files = [f for f in memes.saved() if not (unposted and f in posted)]
+    page = [f for f in files if before is None or f < before][:max(0, count)]
+    return {"memes": [{"file": f, "sources": _sources_of(f), "posted": posted.get(f)} for f in page], "total": len(files)}
+
+
+def _posted() -> dict[str, dict]:
+    """file → when it was posted and when that's published, from the log."""
+    try:
+        lines = (memes.OUTPUT / LOG).read_text("utf-8").splitlines()
+    except FileNotFoundError:
+        return {}
+    out = {}
+    for line in lines:
+        try:
+            p = json.loads(line)
+            out[p["file"]] = {"created_at": p["created_at"], "publish_at": p["publish_at"]}
+        except (ValueError, KeyError, TypeError):
+            pass  # a broken line isn't a reason to show nothing
+    return out
+
+
+def _sources_of(file: str) -> list[str]:
+    try:
+        return _sources(json.loads((memes.OUTPUT / file).with_suffix(".json").read_text("utf-8")))
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
 
 
 # ---------------------------------------------------------------- posting

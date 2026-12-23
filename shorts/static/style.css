@@ -27,13 +27,7 @@ textarea { width: 100%; font: inherit; color: var(--text); background: var(--inp
 .video-card.new video { outline: 2px solid var(--ok); outline-offset: 1px; }
 
 /* choosing a meme or a sound */
-#picker .modal-box { height: 100%; }
 #picker-search { background: var(--input); border: 1px solid var(--border); border-radius: 7px; padding: 5px 9px; }
-.pick-memes { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
-.pick-memes button { padding: 4px; position: relative; }
-.pick-memes img { display: block; width: 100%; height: 170px; object-fit: contain; }
-.pick-memes .on { border-color: var(--accent); outline: 2px solid var(--accent); }
-.pick-memes .on::after { content: "✓"; position: absolute; right: 6px; top: 6px; width: 24px; line-height: 24px; border-radius: 50%; background: var(--accent); color: var(--accent-text); }
 .pick-sounds { display: flex; flex-direction: column; }
 .pick-sounds .line { padding: 5px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
 .pick-sounds .muted { flex: none; width: 90px; text-align: right; }
