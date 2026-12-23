@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memebot shorts</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23be185d'/%3E%3Cpath d='M12 8v16l13-8z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="row controls">
+    <button id="render" type="button" class="primary big" title="Make a video of the memes below, in this order" disabled>Create video</button>
+    <button id="make" type="button" class="big" title="Make new random memes and add them to the video" disabled></button>
+    <button id="choose" type="button" class="big" title="Choose from the memes made before, here, in the poster or in the combinator">Choose existing…</button>
+    <button id="stop" type="button" class="primary stop big" hidden>Stop</button>
+    <span id="plan" class="muted"></span>
+    <div id="status" class="status" hidden>
+      <div class="bar" id="bar"><div id="bar-fill"></div></div>
+      <span id="status-text"></span>
+    </div>
+  </div>
+</header>
+
+<main>
+  <!-- data-set: the setting a field is for, <group>.<name> in shorts/prefs.py, which has the limits and the hints -->
+  <form id="form" class="settings">
+    <section class="panel">
+      <h2>Video</h2>
+      <label class="text-field">Text on top <textarea id="caption" rows="3" maxlength="1000" placeholder="no text"></textarea></label>
+      <div class="opt"><span>Text size, px</span><input type="number" data-set="video.caption_size"></div>
+      <div class="opt"><span>Seconds per meme</span><span><input type="number" data-set="video.min_seconds"> – <input type="number" data-set="video.max_seconds"></span></div>
+      <div class="opt"><span>Transition, s</span><input type="number" data-set="video.transition"></div>
+      <div class="checks"><label class="check"><input type="checkbox" data-set="video.bounce"> Bounce to the sound</label></div>
+    </section>
+
+    <section class="panel">
+      <h2>Sounds <small id="sound-count"></small></h2>
+      <label class="text-field" title="Web pages with sounds, one per line. Their next pages are looked through too. Your own audio files: put them into the folder sounds/own">
+        Get them from <textarea id="sources" rows="3" spellcheck="false" wrap="off"></textarea></label>
+      <div class="opt"><span>New sounds</span><span><input type="number" data-set="sounds.count">
+        <button id="fetch" type="button">Get fresh ones</button></span></div>
+      <div class="checks"><label class="check"><input type="checkbox" data-set="sounds.replace"> Replace the old ones</label></div>
+      <div class="opt"><span>Random ones, seconds</span><span><input type="number" data-set="sounds.min_length"> – <input type="number" data-set="sounds.max_length"></span></div>
+      <div class="opt"><span>Meme sounds, %</span><input type="number" data-set="video.volume"></div>
+      <div class="opt"><span>Transition sounds, %</span><input type="number" data-set="video.fx_volume"></div>
+      <div><button id="browse" type="button" class="ghost" title="Listen to all the sounds, throw some away">Browse all…</button></div>
+    </section>
+
+    <section class="panel">
+      <h2>New memes</h2>
+      <div class="opt"><span>How many</span><input type="number" data-set="making.count" id="count"></div>
+      <div id="ds-list" class="ds-list"></div>
+      <details>
+        <summary>What they're made of</summary>
+        <h3>Base <small>posts whose text is covered</small></h3>
+        <div class="opt"><span>Text blocks</span><span><input type="number" data-set="base.min_blocks"> – <input type="number" data-set="base.max_blocks"></span></div>
+        <div class="opt"><span>Characters</span><span><input type="number" data-set="base.min_chars"> – <input type="number" data-set="base.max_chars"></span></div>
+        <div class="opt"><span>Block area, %</span><span><input type="number" data-set="base.min_area"> – <input type="number" data-set="base.max_area"></span></div>
+        <h3>Text donors <small>posts the new text is cut from</small></h3>
+        <div class="opt"><span>Text blocks</span><span><input type="number" data-set="donors.min_blocks"> – <input type="number" data-set="donors.max_blocks"></span></div>
+        <div class="opt"><span>Characters</span><span><input type="number" data-set="donors.min_chars"> – <input type="number" data-set="donors.max_chars"></span></div>
+        <div class="opt"><span>Block area, %</span><span><input type="number" data-set="donors.min_area"> – <input type="number" data-set="donors.max_area"></span></div>
+        <div class="opt"><span>Text margin, px</span><input type="number" data-set="margin.margin_px"></div>
+        <div class="opt"><span>+ % of image</span><input type="number" data-set="margin.margin_image"></div>
+        <div class="opt"><span>+ % of text block</span><input type="number" data-set="margin.margin_block"></div>
+        <h3>Both</h3>
+        <div class="checks">
+          <label class="check"><input type="checkbox" data-set="both.skip_watermarks"> Skip watermarks and noise</label>
+          <label class="check"><input type="checkbox" data-set="both.skip_duplicates"> Skip duplicates</label>
+          <label class="check"><input type="checkbox" data-set="both.debug"> Debug data</label>
+        </div>
+      </details>
+    </section>
+  </form>
+
+  <section id="videos" hidden>
+    <h2 class="section">Videos <small class="muted">in output/shorts</small></h2>
+    <div id="video-cards" class="video-cards"></div>
+  </section>
+
+  <div class="section-head">
+    <h2 class="section">In the video</h2>
+    <span id="dice" hidden>
+      <button type="button" data-dice="sounds" class="ghost" title="Another random sound for every meme">🎲 sounds</button>
+      <button type="button" data-dice="effects" class="ghost" title="Another random transition for every meme">🎲 transitions</button>
+      <button type="button" data-dice="order" class="ghost" title="Put the memes into a random order">🎲 order</button>
+      <button type="button" data-dice="clear" class="ghost" title="Take all the memes out of the video">✕ clear</button>
+    </span>
+  </div>
+  <p id="empty" class="hint">No memes yet: make new ones, or choose existing ones.</p>
+  <section id="cards" class="cards"></section>
+</main>
+
+<div id="picker" class="modal" hidden>
+  <div class="modal-box">
+    <div class="modal-head">
+      <b id="picker-title"></b>
+      <input id="picker-search" type="search" placeholder="search" aria-label="Search the sounds">
+      <span id="picker-count" class="muted"></span>
+      <button id="picker-close" type="button" class="ghost end">✕ Close</button>
+    </div>
+    <div id="picker-body" class="modal-body">
+      <div id="picker-list"></div>
+      <div id="picker-more"></div>
+    </div>
+  </div>
+</div>
+
+<script src="base.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

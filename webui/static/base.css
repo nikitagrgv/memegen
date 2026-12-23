@@ -71,6 +71,23 @@ button:disabled { opacity: .5; cursor: default; }
 .options label { cursor: help; }
 .options input[type=number] { width: 80px; }
 
+/* ---------- settings in panels, see fillSettings() ---------- */
+.settings { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; font-size: 14px; }
+@media (max-width: 960px) { .settings { grid-template-columns: 1fr 1fr; } .settings .panel:last-child { grid-column: 1 / -1; } }
+@media (max-width: 620px) { .settings { grid-template-columns: 1fr; } }
+.settings .panel { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.settings .panel.wide { grid-column: 1 / -1; }
+.settings .panel h2 { margin: 0; font-size: 15px; }
+.settings .panel h2 small { margin-left: 6px; font-size: 12.5px; font-weight: 400; color: var(--muted); }
+.opt { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; min-height: 33px; color: var(--muted); cursor: help; }
+.opt.sub { min-height: 0; margin-top: -4px; }
+.opt input[type=number] { width: 72px; }
+.opt input[type=datetime-local] { background: var(--input); border: 1px solid var(--border); border-radius: 7px; padding: 4px 8px; }
+.opt input:invalid { border-color: var(--err); }
+.opt input:disabled { opacity: .5; }
+.checks { display: flex; flex-wrap: wrap; gap: 6px 16px; padding-top: 2px; }
+.checks .check { padding-bottom: 0; font-size: 14px; }
+
 /* ---------- status + progress bar ---------- */
 .status { flex: 1 1 280px; display: flex; align-items: center; justify-content: flex-end; gap: 10px; font-size: 13px; color: var(--muted); }
 .status.error { color: var(--err); }

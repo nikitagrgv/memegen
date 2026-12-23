@@ -24,8 +24,9 @@ Each is a local web page; start it with its `run_*.bat` / `run_*.sh` (or `python
 | annotator  | 8766 | Downloads the images of posts with exactly one image and finds the text blocks on them (boxes right around the letters), for one or more datasets at a time, in a chosen order (newest, most liked, random etc.); shows the boxes and why posts aren't used; validation settings (max text blocks, max text area etc.) |
 | combinator | 8767 | Bakes the usable posts of one or more datasets into one file (options: watermarks and noise, text block area, characters per text block, text blocks per post, duplicates, debug data); then takes a base post and one text donor per text block of it from that file, by hand or 🎲, and creates the meme (option: how much margin to cut out around the donors' text). Lists the baked files, to use, download or delete |
 | poster     | 10889 | Makes random memes from the chosen datasets (with the combinator's options, separate for base posts and text donors) and posts them to the VK community: postponed, one every so often (optionally into the gaps left by deleted posts first), or right away; optionally with links to the original posts. What's to be posted waits in a queue, so more memes can be made meanwhile |
+| shorts     | 8768 | Makes vertical videos (TikTok, Shorts, Reels) of memes, new or made before: a text on top, each meme with a funny sound and a transition, random or chosen. Fetches the sounds from web pages and keeps them; gets fresh ones when asked |
 
-The order: collect → annotate → bake & combine, or post. A baked file is all a server needs to make memes: copy it from
+The order: collect → annotate → bake & combine, or post, or make shorts. A baked file is all a server needs to make memes: copy it from
 `baked/` and read it with `bake.Bake` (`random_meme()`, `entry()`; see bake.py).
 
 ## Banning a base
@@ -47,6 +48,17 @@ key, which lasts 24 hours: opened in VK, the poster gets it by itself.
 
 A single picture can be posted with `.venv\Scripts\python vk_post.py meme.jpg "text"` (`--postpone HOURS`).
 
+## Shorts
+
+The videos are 1080×1920 MP4 (H.264, AAC), in `output/shorts/`. ffmpeg comes with the Python packages. The transitions and their
+whooshes are drawn and synthesized by the app itself (`shorts/effects.py`, `shorts/sfx.py`), so there's nothing to download; a
+new one is a function of a few lines.
+
+The sounds come from the pages listed in the app, by default two of myinstants.com. soundinstants.com only lets browsers in, so
+the app can't fetch from it: download the sounds you like there by hand and put them into `sounds/own/`. Any audio files work.
+
+What the new memes are made of (datasets, base, donors) is as set in the poster, until it's changed in the shorts app.
+
 ## Data
 
 ```
@@ -62,6 +74,10 @@ output/                                memes from the combinator and the poster,
 output/posts.jsonl                     what the poster posted, and when it's published
 data/poster.json                       when the poster's next postponed post is due
 data/poster_prefs.json                 the poster's settings that differ from the defaults (poster/prefs.py)
+data/shorts_prefs.json                 the same for the shorts (shorts/prefs.py)
+output/shorts/                         videos, each with a .json: what's in it (shorts/render.py)
+sounds/index.json, files/              the sounds fetched for the shorts (shorts/sounds.py); delete to start over
+sounds/own/                            your own sounds for them
 ```
 
 The module docstrings describe the formats. Scripts can use `datasets`, `annotations`, `settings`,

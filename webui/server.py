@@ -1,4 +1,4 @@
-"""What the local web apps (collector, annotator, combinator) share: a request handler with the
+"""What the local web apps (collector, annotator, combinator, poster, shorts) share: a request handler with the
 safety checks, JSON / NDJSON helpers and file serving, and serve() to run an app.
 
 Every app serves:
@@ -27,6 +27,8 @@ DISCONNECTED = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
 CTYPES = {
     ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
     ".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif",
+    ".mp4": "video/mp4", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".opus": "audio/ogg",
+    ".m4a": "audio/mp4", ".aac": "audio/aac", ".flac": "audio/flac",
 }
 DATA_FILE_RE = re.compile(r"(?:images|memes)/[\w.-]+\.(?:jpg|png|webp|gif)")
 
@@ -106,8 +108,10 @@ class AppHandler(BaseHTTPRequestHandler):
 
     # ---------------------------------------------------------------- responses
 
-    def send_body(self, code: int, body: bytes, ctype: str, cache: bool = False) -> None:
+    def send_body(self, code: int, body: bytes, ctype: str, cache: bool = False, headers: dict | None = None) -> None:
         self.send_response(code)
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "private, max-age=86400" if cache else "no-store")
@@ -119,12 +123,18 @@ class AppHandler(BaseHTTPRequestHandler):
         return True
 
     def send_file(self, path: Path, cache: bool = False) -> bool:
-        """False if there is no such file (→ 404)."""
+        """False if there is no such file (→ 404). A part of it if that's asked for: a video can't be wound without it."""
         try:
             body = path.read_bytes()
         except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
             return False
-        self.send_body(200, body, CTYPES.get(path.suffix.lower(), "application/octet-stream"), cache)
+        ctype, size = CTYPES.get(path.suffix.lower(), "application/octet-stream"), len(body)
+        part = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or "")
+        first, last = (int(part[1]), min(int(part[2] or size), size - 1)) if part else (0, -1)
+        if first <= last:
+            self.send_body(206, body[first:last + 1], ctype, cache, {"Content-Range": f"bytes {first}-{last}/{size}"})
+        else:
+            self.send_body(200, body, ctype, cache, {"Accept-Ranges": "bytes"})
         return True
 
     def stream(self, job, *args) -> bool:

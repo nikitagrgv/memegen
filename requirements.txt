@@ -1,5 +1,7 @@
-# The collector needs only the standard library. The annotator and the combinator need these:
+# The collector needs only the standard library. The others need these; the last two are for the shorts:
 numpy
 opencv-python-headless
 onnxruntime
 rapidocr>=3.10
+pillow>=10.1
+imageio-ffmpeg

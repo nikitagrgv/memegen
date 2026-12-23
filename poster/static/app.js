@@ -145,33 +145,11 @@ function planText(n) {
 
 // ---------------------------------------------------------------- settings
 
-// The fields are in index.html; what they are comes from the server.
-const fields = () => [...document.querySelectorAll('[data-set]')].map(el => {
-  const [group, name] = el.dataset.set.split('.');
-  return { el, group, name, spec: state.spec[group][name] };
-});
-
-function fillSettings(values) {
-  for (const { el, group, name, spec } of fields()) {
-    const value = values[group][name];
-    if (el.type === 'checkbox') el.checked = value;
-    else Object.assign(el, { min: spec.min, max: spec.max, step: spec.integer ? 1 : 'any', required: true, value, ariaLabel: spec.label });
-    const row = el.closest('.opt, .check'), help = el.type === 'checkbox' ? spec.help : `${spec.label}: ${spec.help}`;
-    row.title = row.title ? `${row.title}\n\n${help}` : help;
-  }
-}
-
-function readSettings() {
-  const out = {};
-  for (const { el, group, name } of fields()) (out[group] ||= {})[name] = el.type === 'checkbox' ? el.checked : Number(el.value);
-  return out;
-}
-
 let saving = Promise.resolve();   // one after another, so the last one stays
 function saveSettings() {
   if (!$('form').checkValidity()) return;   // once it's right again
   const unticked = [...$('ds-list').querySelectorAll('input:not(:checked)')].map(i => i.value);   // so new datasets start ticked
-  const body = { ...readSettings(), unticked };
+  const body = { ...readSettings(state.spec), unticked };
   saving = saving.then(() => api('/api/prefs', { method: 'POST', body }))
     .catch(err => showStatus(`Couldn't save the settings: ${err.message}`, { error: true }));
 }
@@ -354,7 +332,7 @@ window.addEventListener('beforeunload', e => { if (queue.length) e.preventDefaul
 async function make(plan) {
   if (state.aborter) return;
   state.aborter = new AbortController();
-  const { base, donors, both, margin, posting: { count } } = readSettings();
+  const { base, donors, both, margin, posting: { count } } = readSettings(state.spec);
   let made = 0;
   const soFar = () => count > 1 && made ? ` ${plural(made, 'meme')} of ${count} made.` : '';
   $('cards').innerHTML = '';
@@ -407,7 +385,7 @@ async function refresh() {
   }
   state.selected = list.map(d => d.name).filter(n => !s.prefs.unticked.includes(n));
   $('ds-list').innerHTML = datasetChips(list, state.selected);
-  fillSettings(s.prefs);
+  fillSettings(state.spec, s.prefs);
   Object.assign(state, { nextStart: s.next_start, lastPost: s.last_post });
   renderForm();
   if (inVk) await getKey();

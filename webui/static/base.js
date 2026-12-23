@@ -164,6 +164,29 @@ const readFields = spec => Object.fromEntries(Object.entries(spec).map(([k, s]) 
 // Values to start with: the saved ones (of options that still exist), defaults for the others.
 const optionValues = (spec, saved) => Object.fromEntries(Object.entries(spec).map(([k, s]) => [k, saved?.[k] ?? s.default]));
 
+// Settings in groups, with their fields written in the page: <input data-set="group.name">. spec is group → name → what the
+// server says of it, as above; values are group → name → value.
+const settingFields = spec => [...document.querySelectorAll('[data-set]')].map(el => {
+  const [group, name] = el.dataset.set.split('.');
+  return { el, group, name, spec: spec[group][name] };
+});
+
+function fillSettings(spec, values) {
+  for (const { el, group, name, spec: s } of settingFields(spec)) {
+    const value = values[group][name];
+    if (el.type === 'checkbox') el.checked = value;
+    else Object.assign(el, { min: s.min, max: s.max, step: s.integer ? 1 : 'any', required: true, value, ariaLabel: s.label });
+    const row = el.closest('.opt, .check'), help = el.type === 'checkbox' ? s.help : `${s.label}: ${s.help}`;
+    row.title = row.title ? `${row.title}\n\n${help}` : help;
+  }
+}
+
+function readSettings(spec) {
+  const out = {};
+  for (const { el, group, name } of settingFields(spec)) (out[group] ||= {})[name] = el.type === 'checkbox' ? el.checked : Number(el.value);
+  return out;
+}
+
 // ---------------------------------------------------------------- status line & progress bar
 
 const statusHooks = [];   // called after every status change
