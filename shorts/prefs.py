@@ -12,7 +12,9 @@ from shorts import render, sounds
 from webui.prefs import Prefs, check_unticked
 
 CAPTION = "i created a meme bot, what he's cooking:"
-SOURCES = ["https://www.myinstants.com/ru/index/tr/", "https://www.myinstants.com/ru/categories/memes/"]
+# The most viewed sounds of all time, the most popular first: the world's classics and the Russian ones. The site has such a
+# list for every country, the last part of the address; /ru/index/<country>/ is what's trending there now.
+SOURCES = ["https://www.myinstants.com/en/best_of_all_time/us/", "https://www.myinstants.com/ru/best_of_all_time/ru/"]
 MEME_GROUPS = ("base", "donors", "both", "margin")  # of the poster's settings
 
 
@@ -30,7 +32,7 @@ SPEC = {
                                                        "source's first page has none left, the next ones are looked through"),
         "replace": (False, None, None, "Replace the old ones", "Throw away the sounds fetched before, once there are new ones. Your own ones "
                                                                "(sounds/own) stay"),
-        "min_length": (0.5, 0.0, 120.0, "Min length, s", "Shorter sounds aren't picked by dice; you can still choose them by hand"),
+        "min_length": (0.2, 0.0, 120.0, "Min length, s", "Shorter sounds aren't picked by dice; you can still choose them by hand"),
         "max_length": (20.0, 0.1, 120.0, "Max length, s", "Longer sounds aren't picked by dice; you can still choose them by hand"),
     },
     "making": {"count": (5, 1, render.MAX_MEMES, "New memes", "How many random memes to make in one go")},

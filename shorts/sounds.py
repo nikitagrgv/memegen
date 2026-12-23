@@ -1,6 +1,6 @@
 """The funny sounds that go with the memes: fetched from the web pages that list them, and kept in sounds/.
 
-    refresh(["https://www.myinstants.com/ru/index/tr/"], 40)   # 40 sounds that weren't here before
+    refresh(["https://www.myinstants.com/en/best_of_all_time/us/"], 40)   # 40 sounds that weren't here before
     for s in library(): print(s["id"], s["title"], s["seconds"])
     samples = load(s["id"])     # ready to be mixed: no silence around it, about as loud as the others
 

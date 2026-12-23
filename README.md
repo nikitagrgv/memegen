@@ -54,7 +54,8 @@ The videos are 1080×1920 MP4 (H.264, AAC), in `output/shorts/`. ffmpeg comes wi
 whooshes are drawn and synthesized by the app itself (`shorts/effects.py`, `shorts/sfx.py`), so there's nothing to download; a
 new one is a function of a few lines.
 
-The sounds come from the pages listed in the app, by default two of myinstants.com. soundinstants.com only lets browsers in, so
+The sounds come from the pages listed in the app, by default the most popular ones of all time on
+myinstants.com, for the US and Russia. soundinstants.com only lets browsers in, so
 the app can't fetch from it: download the sounds you like there by hand and put them into `sounds/own/`. Any audio files work.
 
 What the new memes are made of (datasets, base, donors) is as set in the poster, until it's changed in the shorts app.

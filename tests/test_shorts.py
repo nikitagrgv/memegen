@@ -166,6 +166,11 @@ class Settings(Base):
         poster_prefs.save({"base": {"max_blocks": 4}})
         self.assertEqual(prefs.load(), p, "its own ones from now on")
 
+    def test_defaults_arent_pinned(self):
+        prefs.save({**prefs.load(), "caption": "hi"})
+        self.assertNotIn("sources", json.loads((datasets.DATA_DIR / "shorts_prefs.json").read_text("utf-8")))
+        self.assertEqual((prefs.load()["caption"], prefs.load()["sources"]), ("hi", prefs.SOURCES))
+
     def test_bad_ones_arent_saved(self):
         for bad in ({"caption": 5}, {"caption": "x" * 1001}, {"sources": ["ftp://x"]}, {"video": {"volume": 999}}, {"posting": {}}):
             with self.subTest(bad=str(bad)[:40]), self.assertRaises(ValueError):

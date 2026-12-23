@@ -52,13 +52,15 @@ class Prefs:
         ValueError for anything unknown or bad: then nothing is saved."""
         if not isinstance(values, dict) or not set(values) <= {*self.spec, *self.extras}:
             raise ValueError(f"The settings are {', '.join([*self.spec, *self.extras])}")
-        changed = {name: check(values.get(name, default)) for name, (default, check) in self.extras.items()}
+        # defaults aren't pinned: new ones apply
+        extras = {name: check(values.get(name, default)) for name, (default, check) in self.extras.items()}
+        changed = {name: v for name, v in extras.items() if v != self.extras[name][0]}
         for group, spec in self.spec.items():
             given = values.get(group, {})
             if not isinstance(given, dict):
                 raise ValueError(f"{group} must have settings by name")
             checked = {k: bake.check_value(spec, k, v) for k, v in given.items()}
-            changed[group] = {k: v for k, v in checked.items() if v != spec[k][0]}  # defaults aren't pinned: new ones apply
+            changed[group] = {k: v for k, v in checked.items() if v != spec[k][0]}
         datasets.DATA_DIR.mkdir(exist_ok=True)
         imgutil.write_bytes(self.file, (json.dumps(changed, ensure_ascii=False, indent=1) + "\n").encode("utf-8"))
         return self.load()
