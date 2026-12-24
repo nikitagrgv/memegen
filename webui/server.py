@@ -1,4 +1,4 @@
-"""What the local web apps (collector, annotator, combinator, poster, shorts) share: a request handler with the
+"""What the local web apps (collector, annotator, combinator, poster, shorts, blacklister) share: a request handler with the
 safety checks, JSON / NDJSON helpers and file serving, and serve() to run an app.
 
 Every app serves:

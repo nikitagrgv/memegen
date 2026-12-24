@@ -257,6 +257,22 @@ function memeGrid({ list, body, end, load, chosen, toggle, changed }) {
   return { open, close, mark };
 }
 
+// ---------------------------------------------------------------- buttons that delete
+
+// Deleting needs two clicks: the first one only arms the button for a few seconds.
+function armed(btn, text) {
+  if (btn.classList.contains('confirm')) return true;
+  btn.classList.add('confirm');
+  const was = btn.textContent;
+  btn.textContent = text;
+  setTimeout(() => {
+    if (!btn.classList.contains('confirm')) return;   // disarmed meanwhile, and it may say something else now
+    btn.classList.remove('confirm');
+    btn.textContent = was;
+  }, 4000);
+  return false;
+}
+
 // ---------------------------------------------------------------- status line & progress bar
 
 const statusHooks = [];   // called after every status change

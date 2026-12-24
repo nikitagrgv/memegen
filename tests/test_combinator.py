@@ -92,19 +92,24 @@ class Create(Base):
             memes.create(one, 0, [0], [(0, 1)])  # the first bake's post has one block
 
 
-    def test_blacklisted_base(self):
+    def test_blacklisted_posts(self):
         items = [(post(i), entry(caption(100, f"Текст номер {i}"))) for i in (1, 2)]
         datasets.save("ds", {"owner_id": -1}, [p for p, _ in items])
         annotations.save("ds", {annotations.key(p): e for p, e in items}, {})
         b = bake.load(bake.bake(["ds"])["key"])
-        blacklist.add("-1_1")
-        with self.assertRaisesRegex(ValueError, "-1_1 is blacklisted"):
+        blacklist.add("-1_1", "base")
+        with self.assertRaisesRegex(ValueError, "-1_1 is blacklisted as a base"):
             memes.create(b, 0, [0], [(1, 0)])
         self.assertEqual(self.downloads, [])
         self.assertEqual(memes.create(b, 1, [0], [(0, 0)])["recipe"]["donors"][0]["key"], "-1_1", "fine as a donor")
         sent = []
         app.Handler._pool(mock.Mock(send_json=lambda code, body: sent.append(body)), b.key)
-        self.assertEqual([p["no_base"] for p in sent[0]["posts"]], [True, False])
+        self.assertEqual([(p["no_base"], p["no_donor"]) for p in sent[0]["posts"]], [(True, False), (False, False)])
+        blacklist.add("-1_1", "donor")
+        with self.assertRaisesRegex(ValueError, "-1_1 is blacklisted as a donor"):
+            memes.create(b, 1, [0], [(0, 0)])
+        app.Handler._pool(mock.Mock(send_json=lambda code, body: sent.append(body)), b.key)
+        self.assertEqual([(p["no_base"], p["no_donor"]) for p in sent[1]["posts"]], [(True, True), (False, False)])
 
 
 if __name__ == "__main__":

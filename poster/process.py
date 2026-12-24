@@ -1,8 +1,8 @@
 """Making random memes, and posting them to the community's wall: postponed, one every so often, or right away.
 
 make() makes them (memes.py) from two bakes of the chosen datasets: base posts are of one, text donors of the other,
-each with its own options (the same options: the same bake). Blacklisted posts (blacklist.py) are never the base. A meme
-that can't be made (an image is gone from VK) is replaced with another.
+each with its own options (the same options: the same bake). Posts blacklisted as a base or as a donor (blacklist.py)
+aren't used as one. A meme that can't be made (an image is gone from VK) is replaced with another.
 
 post() uploads and posts (vk_post.py) one meme made earlier, by its file in output/: just now, or in another run of the
 program, see saved(). The page has a queue of them and calls it for each, so memes can be made while others are being posted.
@@ -84,10 +84,10 @@ def make(names, base: dict | None, donors: dict | None, margin: dict | None = No
         raise ValueError(f"Number of posts must be a whole number from 1 to {MAX_POSTS}")
     margin, names = compose.check_margin(margin), bake.check_names(names)
     b, pool = _bake("Base", names, base, status), _bake("Text donors", names, donors, status)
-    banned, used = blacklist.numbers(b), set()
+    not_base, not_donors, used = blacklist.numbers(b, "base"), blacklist.numbers(pool, "donor"), set()
     for n in range(1, count + 1):
         status(f"Making meme {n} of {count}…")
-        meme = _make(b, pool, banned, used, margin)
+        meme = _make(b, pool, not_base, not_donors, used, margin)
         done(n=n, file=meme["file"], image=f"/output/{urllib.parse.quote(meme['file'])}", sources=_sources(meme["recipe"]))
     return count
 
@@ -100,11 +100,12 @@ def _bake(what: str, names: list[str], options: dict | None, status) -> bake.Bak
         raise ValueError(f"{what}: {e}") from None
 
 
-def _make(b: bake.Bake, pool: bake.Bake, banned: set[int], used: set[int], margin: dict) -> dict:
+def _make(b: bake.Bake, pool: bake.Bake, not_base: set[int], not_donors: set[int], used: set[int], margin: dict) -> dict:
     """A random meme on a base post that isn't banned, nor used in this run yet (while there are such), with text
-    donors of the pool."""
+    donors of the pool that aren't banned."""
     for attempt in range(TRIES):
-        base, donors = b.random_meme(donors_from=pool, not_base=banned | used if len(banned | used) < len(b) else banned)
+        skip = not_base | used
+        base, donors = b.random_meme(donors_from=pool, not_base=skip if len(skip) < len(b) else not_base, not_donors=not_donors)
         used.add(base)
         try:
             return memes.create(b, base, list(range(len(donors))), donors, margin, pool)

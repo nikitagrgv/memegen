@@ -25,20 +25,29 @@ Each is a local web page; start it with its `run_*.bat` / `run_*.sh` (or `python
 | combinator | 8767 | Bakes the usable posts of one or more datasets into one file (options: watermarks and noise, text block area, characters per text block, text blocks per post, duplicates, debug data); then takes a base post and one text donor per text block of it from that file, by hand or 🎲, and creates the meme (option: how much margin to cut out around the donors' text). Lists the baked files, to use, download or delete |
 | poster     | 10889 | Makes random memes from the chosen datasets (with the combinator's options, separate for base posts and text donors) and posts them to the VK community: postponed, one every so often (optionally into the gaps left by deleted posts first), or right away; optionally with links to the original posts. What's to be posted waits in a queue, so more memes can be made meanwhile. Memes made before (in any of the apps) can be looked through and posted too: with “Choose existing…”, say after the page was closed too early |
 | shorts     | 8768 | Makes vertical videos (TikTok, Shorts, Reels) of memes, new or made before: a text on top, each meme with a funny sound and a transition, random or chosen. Fetches the sounds from web pages and keeps them; gets fresh ones when asked |
+| blacklister | 8769 | Bans posts that are no good for memes, as a base and as a text donor apart, and allows them again. Shows the banned ones, and finds others by the text on the picture, by a link, or by a meme made of them |
 
 The order: collect → annotate → bake & combine, or post, or make shorts. A baked file is all a server needs to make memes: copy it from
 `baked/` and read it with `bake.Bake` (`random_meme()`, `entry()`; see bake.py).
 
-## Banning a base
+## Banning posts
 
-A post whose picture is no good as a base can be blacklisted, by its link or by a meme made on it:
+A post that's no good for memes can be banned as a base, as a text donor, or as both: these are two separate lists. One banned
+only as a base still gives away its text. No app uses it as what it's banned as from the next meme on. Memes already
+made of it stay in `output/` until you delete them: the blacklister has a button for that, which shows them first.
+
+In the blacklister, find the post and tick what it's never to be used as: by the text on its picture (choose “all posts”), by its
+link, or by a meme made of it (its address, or “Choose a meme…”), which shows the base and the donors. The banned posts are what it
+shows at first, so one banned as a base can be found there and banned as a donor too. The same picture in another post isn't
+banned with it: if there are posts with the same text, the card has a button to see them.
+
+Or without the app:
 
 ```
-.venv\Scripts\python blacklist.py http://localhost:10889/output/20261220-101500--1_23.jpg
+.venv\Scripts\python blacklist.py http://localhost:10889/output/20261220-101500--1_23.jpg     (its base; --donor, --remove)
 ```
 
-Neither the poster nor the combinator takes it as a base any more; its text is still used, as a donor.
-The list is `data/base_blacklist.txt`, a post per line: delete the line to allow the post again.
+The lists are `data/base_blacklist.txt` and `data/donor_blacklist.txt`, a post per line, and can be edited by hand.
 
 ## Posting to the VK community
 
@@ -68,6 +77,7 @@ data/<dataset>/annotations.json        annotator       (annotations.py)
 data/<dataset>/images/                 annotator: images of usable posts, if "keep images on disk" is on
                                        (else the pages and the combinator take them from VK)
 data/base_blacklist.txt                posts never to be used as a base (blacklist.py)
+data/donor_blacklist.txt               posts never to be used as a text donor
 data/settings.json                     validation settings changed in the annotator (settings.py)
 baked/<key>.bake                       combinator: posts baked for making memes (bake.py); the key is a hash
                                        of the input, so the same input is baked once

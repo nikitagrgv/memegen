@@ -134,16 +134,28 @@ class Run(Base):
             with self.assertRaisesRegex(ValueError, why):
                 self.make(1, base, donors)
 
-    def test_blacklisted_posts_are_only_donors(self):
+    def test_blacklisted_as_a_base_are_only_donors(self):
         for i in range(1, 7):  # of 8
-            blacklist.add(f"-1_{i}")
+            blacklist.add(f"-1_{i}", "base")
         made = self.make(10)  # more than there are bases: those repeat, still no banned ones
         self.assertEqual({m["sources"][0] for m in made}, {"https://vk.com/wall-1_7", "https://vk.com/wall-1_8"})
         self.assertEqual(len({m["sources"][0] for m in made[:2]}), 2, "another base while there are such")
         self.assertTrue({s for m in made for s in m["sources"][1:]} & {f"https://vk.com/wall-1_{i}" for i in range(1, 7)})
-        blacklist.add("-1_7")
-        blacklist.add("-1_8")
-        with self.assertRaisesRegex(ValueError, "blacklisted"):
+        blacklist.add("-1_7", "base")
+        blacklist.add("-1_8", "base")
+        with self.assertRaisesRegex(ValueError, "blacklisted as a base"):
+            self.make()
+
+    def test_blacklisted_as_a_donor_are_only_bases(self):
+        for i in range(1, 7):  # of 8; the donors are of another bake, with other numbers
+            blacklist.add(f"-1_{i}", "donor")
+        made = self.make(16, donors={"max_chars": 60})
+        self.assertNotEqual(self.made[0][0].key, self.made[0][2].key)
+        self.assertEqual({s for m in made for s in m["sources"][1:]}, {"https://vk.com/wall-1_7", "https://vk.com/wall-1_8"})
+        self.assertEqual({m["sources"][0] for m in made}, {f"https://vk.com/wall-1_{i}" for i in range(1, 9)})
+        blacklist.add("-1_7", "donor")
+        blacklist.add("-1_8", "donor")
+        with self.assertRaisesRegex(ValueError, "blacklisted as a donor"):
             self.make()
 
     def test_bad_count(self):

@@ -52,6 +52,7 @@ _STAMP = _compile(
 _FILLER = _compile(r"\d+", rf"(?<!{_L})(?:{_WEEKDAY}|{_L}){_END}")  # what there may be around those: icons are read as letters
 _PLAIN = re.compile(rf"(?=.*\d)(?:[\d\s.,]|(?<!{_L}){_L}{_END})+", re.DOTALL)
 _SYMBOL = re.compile(r"[^\W_]")
+_DIGIT = re.compile(r"\d")
 
 
 def _fold(text: str) -> str:
@@ -69,6 +70,8 @@ def is_noise(block: dict) -> bool:
     "R.I.P", or a word written downwards); or a time, a date or a count, like "8 июля 2020, 13:07" or
     "1,3 тыс. просмотров", with hardly anything else (NOISE_LEFT): those may also be a part of a normal text."""
     text = _fold(block["text"])
+    if not _DIGIT.search(text):  # all that's below needs one: most texts are done with here
+        return False
     if _PLAIN.fullmatch(text):
         return True
     rest, found = _STAMP.subn(" ", text)

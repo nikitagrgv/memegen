@@ -290,10 +290,15 @@ def _post(ds: int, p: dict, e: dict, texts: list[int], options: dict) -> tuple[s
             rec += U32.pack(len(data)) + data
     except struct.error:  # a size or box beyond 65535, too many lines, a negative coordinate
         return "unfit", None
-    text = "|".join(_NOT_ALNUM.sub("", b["text"]).casefold() for b in blocks)
     return None, {"dataset": ds, "record": bytes(rec), "likes": p.get("likes") or 0,
                   "sizes": [(b["box"][2] - b["box"][0], b["box"][3] - b["box"][1]) for b in blocks],
-                  "text": text if len(text) - text.count("|") >= DUP_MIN else None}
+                  "text": same_text([b["text"] for b in blocks])}
+
+
+def same_text(texts: list[str]) -> str | None:
+    """The same for posts whose blocks have the same texts: duplicates. None if there's too little text to tell."""
+    text = "|".join(_NOT_ALNUM.sub("", t).casefold() for t in texts)
+    return text if len(text) - text.count("|") >= DUP_MIN else None
 
 
 def _area(block: dict, e: dict) -> float:
@@ -443,11 +448,12 @@ class Bake:
     # ------------------------------------------------------------ picking by dice (only the index is needed)
 
     def random_meme(self, rng: random.Random | None = None,
-                    donors_from: Bake | None = None, not_base=()) -> tuple[int, list[tuple[int, int]]]:
+                    donors_from: Bake | None = None, not_base=(), not_donors=()) -> tuple[int, list[tuple[int, int]]]:
         """A random base post and, for each of its blocks, a donor (post, block): of another post (each
         donor a different one, while there are enough), its block of a shape similar to the base block's.
         donors_from: the bake to take the donors from, if not this one; not_base: posts not to take as the
-        base, e.g. blacklist.numbers(); they may still be donors."""
+        base, they may still be donors; not_donors: posts not to take as donors, numbered as in the donors' bake.
+        Both e.g. of blacklist.numbers(). ValueError if that leaves none."""
         rng = rng or random
         if not len(self):
             raise ValueError("The bake has no posts")
@@ -457,16 +463,17 @@ class Bake:
         base = rng.choice(bases)
         donors, taken = [], set()
         for b in range(self.first_block[base], self.first_block[base + 1]):
-            donors.append(self.random_donor(base, int(b - self.first_block[base]), taken, rng, donors_from))
+            donors.append(self.random_donor(base, int(b - self.first_block[base]), taken, rng, donors_from, not_donors))
             taken.add(donors[-1][0])
         return base, donors
 
     def random_donor(self, base: int, block: int, taken=(), rng: random.Random | None = None,
-                     donors_from: Bake | None = None) -> tuple[int, int]:
+                     donors_from: Bake | None = None, not_donors=()) -> tuple[int, int]:
         """A donor (post, block) for that block of the base post, not one of the taken posts: among the blocks
         of the most similar shape, as a block is pasted scaled to fit and one of another shape leaves much of
         the base block bare. A tiny bake may give a taken post, or the base itself. donors_from: the bake to
-        take it from, if not this one; the donor and the taken posts are numbered as there."""
+        take it from, if not this one; the donor and the taken posts are numbered as there. not_donors: posts
+        never to give, however tiny the bake; ValueError if there are no others."""
         rng, pool = rng or random, self if donors_from is None else donors_from
         if not 0 <= base < len(self) or not 0 <= block < self.block_count(base):
             raise IndexError(f"No block {block} of post {base} in the bake")
@@ -478,11 +485,13 @@ class Bake:
         misfit = np.abs(pool._shape - self._shape[self.first_block[base] + block])
         for leave_out in (itself | set(taken), itself, set()):
             m = misfit.copy()
-            for p in leave_out:
+            for p in leave_out | set(not_donors):
                 m[pool.first_block[p]:pool.first_block[p + 1]] = np.inf
             n = int(np.isfinite(m).sum())
             if n:
                 break
+        else:
+            raise ValueError("Every post of the bake is blacklisted as a donor")
         k = min(n, max(FIT_MIN, math.ceil(n * FIT_SHARE)))
         b = int(rng.choice(np.argpartition(m, k - 1)[:k]))
         post = int(np.searchsorted(pool.first_block, b, "right") - 1)

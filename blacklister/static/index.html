@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memebot blacklister</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23b91c1c'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23fff' stroke-width='3'/%3E%3Cpath d='M10 10l12 12' stroke='%23fff' stroke-width='3'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <form id="form" class="row controls">
+    <input id="q" type="search" autocomplete="off" spellcheck="false" aria-label="Find posts"
+           placeholder="Text on the picture, a link to the post, or a meme's address"
+           title="Words on the picture (or parts of them); a link to a post in VK or its key, e.g. -1_23; or a meme made before: its address in an app or its file in output/, to see the posts it's made of">
+    <label title="Where to look for the text. A post or a meme given by its link is shown in any case">Show <select id="show">
+      <option value="banned">banned</option>
+      <option value="base">banned as base</option>
+      <option value="donor">banned as donor</option>
+      <option value="all">all posts</option>
+    </select></label>
+    <button id="choose" type="button" title="Look through the memes made before, and choose one to see the posts it's made of">Choose a meme…</button>
+    <button id="made" type="button" class="danger" title="Memes in output/ made of posts that are banned by now. Look at them, and delete them" hidden></button>
+    <span id="count" class="muted"></span>
+    <div id="status" class="status" hidden>
+      <div class="bar" id="bar"><div id="bar-fill"></div></div>
+      <span id="status-text"></span>
+    </div>
+  </form>
+</header>
+
+<main>
+  <div id="heading" class="heading" hidden><button id="back" type="button">← Back</button> <span id="heading-text"></span></div>
+  <p id="empty" class="hint" hidden></p>
+  <section id="cards" class="cards"></section>
+  <div id="sentinel"></div>
+</main>
+
+<div id="picker" class="modal" hidden>
+  <div class="modal-box tall">
+    <div class="modal-head">
+      <b>Click a meme to see the posts it's made of</b>
+      <span id="picker-count" class="muted"></span>
+      <button id="picker-close" type="button" class="ghost end">✕ Close</button>
+    </div>
+    <div id="picker-body" class="modal-body">
+      <div id="picker-memes" class="pick-memes"></div>
+      <div id="picker-more"></div>
+    </div>
+  </div>
+</div>
+
+<div id="cleanup" class="modal" hidden>
+  <div class="modal-box tall">
+    <div class="modal-head">
+      <b>Memes made of banned posts</b>
+      <span class="muted">click one to keep it · those posted already stay in VK</span>
+      <button id="cleanup-delete" type="button" class="danger end"></button>
+      <button id="cleanup-close" type="button" class="ghost">✕ Close</button>
+    </div>
+    <div id="cleanup-body" class="modal-body">
+      <div id="cleanup-memes" class="pick-memes"></div>
+      <div id="cleanup-more"></div>
+    </div>
+  </div>
+</div>
+
+<script src="base.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

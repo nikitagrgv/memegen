@@ -13,7 +13,7 @@ const state = {
   bakes: [],          // the bakes kept in baked/ (their info, newest first)
   bake: null,         // info of the bake the pool is from
   pool: [],           // its posts: {i, ds, key, owner_id, id, src, w, h, blocks: [{box, text}], date, likes,
-                      // no_base: blacklisted, only good as a donor}
+                      // no_base, no_donor: blacklisted as that}
   byRef: new Map(),   // post number in the bake → post
   base: null,         // the base post's number
   keep: new Set(),    // base text blocks (block ids) kept as they are
@@ -25,6 +25,8 @@ const rnd = arr => arr[Math.floor(Math.random() * arr.length)];
 const blockIds = p => p.blocks.map((_, i) => i);   // every block of a baked post is a text block
 const replaced = () => { const b = state.byRef.get(state.base); return b ? blockIds(b).filter(i => !state.keep.has(i)) : []; };
 const bases = () => state.pool.filter(p => !p.no_base);
+const donors = () => state.pool.filter(p => !p.no_donor);
+const canMake = () => bases().length > 0 && donors().length > 0;
 const multiDs = () => (state.bake?.datasets.length ?? 0) > 1;
 const withText = (title, b) => b.text ? `${title}\n${b.text}` : title;
 const fmtSize = n => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`;
@@ -51,9 +53,10 @@ const FIT_SHARE = 0.15, FIT_MIN = 10;   // dice among the best-fitting 15% of th
 // Bake.random_donor() in bake.py picks the same way, for a server.
 function randomDonor(taken, bi) {
   const want = aspect(state.byRef.get(state.base).blocks[bi].box);
+  const pool = donors();
   const options = taken => {
     const out = [];
-    for (const p of state.pool) {
+    for (const p of pool) {
       if (refOf(p) === state.base || taken.has(refOf(p))) continue;
       for (const j of blockIds(p)) out.push({ p, j, misfit: Math.abs(Math.log(aspect(p.blocks[j].box) / want)) });
     }
@@ -61,7 +64,7 @@ function randomDonor(taken, bi) {
   };
   let all = options(taken);
   if (!all.length) all = options(new Set());   // tiny pool: posts may repeat
-  if (!all.length) all = state.pool.flatMap(p => blockIds(p).map(j => ({ p, j, misfit: 0 })));   // only the base itself
+  if (!all.length) all = pool.flatMap(p => blockIds(p).map(j => ({ p, j, misfit: 0 })));   // only the base itself
   all.sort((a, b) => a.misfit - b.misfit);
   const pick = rnd(all.slice(0, Math.max(FIT_MIN, Math.ceil(all.length * FIT_SHARE))));
   taken.add(refOf(pick.p));
@@ -86,9 +89,9 @@ function setBase(ref) {
 }
 
 function randomAll() {
-  const p = rnd(bases());
-  setBase(p ? refOf(p) : null);
-  if (!p) showStatus('Every post of the bake is blacklisted as a base', { error: true });
+  const ok = canMake();
+  setBase(ok ? refOf(rnd(bases())) : null);
+  if (!ok) showStatus(`Every post of the bake is blacklisted as a ${bases().length ? 'donor' : 'base'}`, { error: true });
 }
 
 function randomDonors() {
@@ -103,7 +106,7 @@ function renderWork() {
   const base = state.byRef.get(state.base);
   $('work').hidden = !base;
   $('create').disabled = $('random').disabled = !base;
-  $('generate').disabled = !bases().length;
+  $('generate').disabled = !canMake();
   if (!base) return;
   const slots = replaced();
   const blocks = base.blocks.map((b, i) => {
@@ -196,7 +199,7 @@ function closePicker() { $('picker').hidden = true; $('picker-cards').innerHTML 
 
 function renderPicker() {
   const ds = $('picker-ds').value, sort = $('picker-sort').value;
-  picker.list = state.pool.filter(p => (!ds || p.ds === ds) && (picker.target === 'base' ? !p.no_base : refOf(p) !== state.base));
+  picker.list = state.pool.filter(p => (!ds || p.ds === ds) && (picker.target === 'base' ? !p.no_base : !p.no_donor && refOf(p) !== state.base));
   if (sort === 'likes') picker.list.sort((a, b) => (b.likes ?? 0) - (a.likes ?? 0));
   else if (sort === 'date') picker.list.sort((a, b) => (b.date ?? 0) - (a.date ?? 0));
   else picker.list.sort(() => Math.random() - 0.5);
@@ -259,7 +262,7 @@ async function createMeme() {
   } finally {
     creating = false;
     $('create').disabled = !replaced().length;
-    $('generate').disabled = !bases().length;
+    $('generate').disabled = !canMake();
   }
 }
 
@@ -446,16 +449,6 @@ async function deleteBakes(keys) {
   }
   await refreshBakes().catch(err => showStatus(err.message, { error: true }));
   renderBakeState();
-}
-
-// Deleting needs two clicks: the first one only arms the button for a few seconds.
-function armed(btn, text) {
-  if (btn.classList.contains('confirm')) return true;
-  btn.classList.add('confirm');
-  const was = btn.textContent;
-  btn.textContent = text;
-  setTimeout(() => { btn.classList.remove('confirm'); btn.textContent = was; }, 4000);
-  return false;
 }
 
 $('bakes-table').addEventListener('click', e => {
