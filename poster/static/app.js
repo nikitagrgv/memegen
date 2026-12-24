@@ -279,7 +279,6 @@ const grid = memeGrid({
     renderForm();
   },
 });
-const postedNote = p => !p ? '' : p.publish_at > now() ? `postponed to ${fmtShort(p.publish_at)}` : `posted ${fmtShort(p.publish_at ?? p.created_at)}`;
 
 $('choose').addEventListener('click', () => { $('picker').hidden = false; grid.open(); });
 $('picker-unposted').addEventListener('change', grid.open);

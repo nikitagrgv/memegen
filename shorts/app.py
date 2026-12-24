@@ -32,11 +32,11 @@ class Handler(BanHandler):
                                         "prefs": prefs.load(), "sounds": sounds.library(), "videos": render.videos(),
                                         "effects": {k: {"label": e.label, "group": e.group, "stretch": e.stretch} for k, e in EFFECTS.items()},
                                         "fps": render.FPS})
-        if path == "/api/memes":
+        if path == "/api/memes":  # ?count, &before=<file>, &only=<one of process.ONLY>
             try:
-                return self.send_json(200, saved_memes(int(query.get("skip", 0)), int(query.get("count", 60))))
-            except ValueError:
-                return False
+                return self.send_json(200, process.saved(int(query.get("count", 60)), query.get("before"), query.get("only", "all")))
+            except ValueError as e:
+                return self.send_json(400, {"error": str(e)})
         if path.startswith("/sound/"):
             file = sounds.path_of(path.removeprefix("/sound/"))
             return file is not None and self.send_file(file, cache=True)
@@ -100,12 +100,6 @@ class Handler(BanHandler):
         """{"memes": [{"file", "sound", "effect"}], "caption", "video": {render.VIDEO}} → "result" with the video."""
         video = render.render(req.get("memes"), req.get("caption", ""), req.get("video"), self._status, self._progress)
         self.emit(type="result", video=video, sounds=sounds.library())
-
-
-def saved_memes(skip: int, count: int) -> dict:
-    """The memes in output/, the newest first: {"files", "total"}."""
-    files = memes.saved()
-    return {"files": files[max(0, skip):][:max(0, count)], "total": len(files)}
 
 
 def main() -> None:

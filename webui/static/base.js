@@ -190,6 +190,8 @@ function readSettings(spec) {
 // ---------------------------------------------------------------- choosing among the memes made before
 
 const memeUrl = file => `/output/${encodeURIComponent(file)}`;
+// A note on a meme that was posted to the community, by its last post: {created_at, publish_at}, or null if there's none
+const postedNote = p => !p ? '' : p.publish_at > Date.now() / 1000 ? `postponed to ${fmtShort(p.publish_at)}` : `posted ${fmtShort(p.publish_at ?? p.created_at)}`;
 
 // The memes in output/, the newest first, in a grid to choose from; more are loaded as it's scrolled.
 //   list, body, end: the grid, what it's scrolled in, and an element after the grid

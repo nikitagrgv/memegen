@@ -246,9 +246,16 @@ class Run(Base):
         self.assertEqual(r["memes"][0]["sources"], ["https://vk.com/wall-1_4", "https://vk.com/wall-2_7"])
         self.assertEqual([m["posted"] and m["posted"]["publish_at"] for m in r["memes"]], [None, None, None, start, None])
         self.assertEqual([bool(m["posted"]) for m in r["memes"]], [False, True, False, True, False])
-        r = process.saved(2, unposted=True)
+        r = process.saved(2, only="unposted")
         self.assertEqual(([m["file"] for m in r["memes"]], r["total"]), ([names[4], names[2]], 3))
-        self.assertEqual([m["file"] for m in process.saved(2, before=names[2], unposted=True)["memes"]], [names[0]], "goes on from there")
+        self.assertEqual([m["file"] for m in process.saved(2, before=names[2], only="unposted")["memes"]], [names[0]], "goes on from there")
+        listed = lambda only: [m["file"] for m in process.saved(10, only=only)["memes"]]
+        self.assertEqual(listed("posted"), [names[3], names[1]])
+        self.assertEqual(listed("published"), [names[3]], "the other is postponed")
+        with mock.patch.object(process.time, "time", return_value=start):
+            self.assertEqual(listed("published"), [names[3], names[1]], "its time has come")
+        with self.assertRaises(ValueError):
+            process.saved(10, only="nope")
         (memes.OUTPUT / names[4]).with_suffix(".json").unlink()
         self.assertEqual(process.saved(1)["memes"][0]["sources"], [])
 
@@ -396,8 +403,8 @@ class Server_(unittest.TestCase):
 
     def test_memes_made_before(self):
         with mock.patch.object(process, "saved", lambda *a: {"asked": a}):
-            self.assertEqual(json.loads(self.send("/api/memes")[1])["asked"], [60, None, False])
-            self.assertEqual(json.loads(self.send("/api/memes?count=5&before=x.jpg&unposted=1")[1])["asked"], [5, "x.jpg", True])
+            self.assertEqual(json.loads(self.send("/api/memes")[1])["asked"], [60, None, "all"])
+            self.assertEqual(json.loads(self.send("/api/memes?count=5&before=x.jpg&unposted=1")[1])["asked"], [5, "x.jpg", "unposted"])
             self.assertEqual(self.send("/api/memes?count=x")[0], 400)
 
     def test_expired_key(self):

@@ -87,7 +87,8 @@ class Handler(BanHandler):
                 return self.send_json(502, {"error": str(e)})
         if path == "/api/memes":  # ?count, &before=<file>, &unposted=1
             try:
-                return self.send_json(200, process.saved(int(query.get("count", 60)), query.get("before"), query.get("unposted") == "1"))
+                return self.send_json(200, process.saved(int(query.get("count", 60)), query.get("before"),
+                                                         "unposted" if query.get("unposted") == "1" else "all"))
             except ValueError as e:
                 return self.send_json(400, {"error": str(e)})
         if path.startswith("/output/"):

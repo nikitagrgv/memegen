@@ -221,9 +221,18 @@ class Server_(Folders):
     def test_saved_memes(self):
         (memes.OUTPUT / "aaa.jpg").write_bytes(b"not a meme's name")
         self.assertEqual(memes.saved(), self.files[::-1])
-        self.assertEqual(json.loads(self.send("/api/memes")[1]), {"files": self.files[::-1], "total": 2})
-        self.assertEqual(json.loads(self.send("/api/memes?skip=1&count=5")[1])["files"], self.files[:1])
-        self.assertEqual(self.send("/api/memes?skip=x")[0], 404)
+        def listed(query=""):
+            r = json.loads(self.send(f"/api/memes{query}")[1])
+            return [m["file"] for m in r["memes"]], r["total"]
+        self.assertEqual(listed(), (self.files[::-1], 2))
+        self.assertEqual(listed(f"?before={self.files[1]}&count=5"), (self.files[:1], 2))
+        self.assertEqual(listed("?only=posted"), ([], 0), "nothing was posted yet")
+        log = [{"created_at": 5, "publish_at": at, "file": f} for f, at in zip(self.files, (None, 1 << 40))]
+        (memes.OUTPUT / process.LOG).write_text("\n".join(map(json.dumps, log)), "utf-8")
+        self.assertEqual(listed("?only=posted"), (self.files[::-1], 2))
+        self.assertEqual(listed("?only=published"), (self.files[:1], 1), "the other is postponed")
+        for bad in ("count=x", "only=nope"):
+            self.assertEqual(self.send(f"/api/memes?{bad}")[0], 400)
         self.assertEqual(self.send(f"/output/{self.files[0]}")[0], 200)
 
     def test_sounds(self):

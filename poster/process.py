@@ -128,12 +128,23 @@ def _keys(recipe: dict) -> list[str]:
 
 # ---------------------------------------------------------------- the memes made before
 
-def saved(count: int, before: str | None = None, unposted: bool = False) -> dict:
+# Which of them to list: name → whether a meme is one, by its last post, see _posted(), and the time now
+ONLY = {
+    "all": lambda post, now: True,
+    "unposted": lambda post, now: post is None,
+    "posted": lambda post, now: post is not None,  # the postponed ones too
+    "published": lambda post, now: post is not None and (post["publish_at"] or 0) <= now,
+}
+
+
+def saved(count: int, before: str | None = None, only: str = "all") -> dict:
     """The memes in output/, the newest first, whoever made them: up to count of them, those older than the file before
     → {"memes": [{"file", "sources", "posted": {"created_at", "publish_at"} of its last post, or None}], "total": how many
-    there are}. unposted: only those never posted."""
-    posted = _posted()
-    files = [f for f in memes.saved() if not (unposted and f in posted)]
+    there are}. only: which of them, see ONLY; ValueError if it's none of those."""
+    if only not in ONLY:
+        raise ValueError(f"The memes to show are one of: {', '.join(ONLY)}")
+    posted, now = _posted(), time.time()
+    files = [f for f in memes.saved() if ONLY[only](posted.get(f), now)]
     page = [f for f in files if before is None or f < before][:max(0, count)]
     return {"memes": [{"file": f, "sources": _sources_of(f), "posted": posted.get(f)} for f in page], "total": len(files)}
 

@@ -159,6 +159,7 @@ function openPicker(kind, title, item = null) {
   $('picker-title').textContent = title;
   $('picker-search').hidden = kind !== 'sounds';
   $('picker-search').value = '';
+  $('picker-which').hidden = kind !== 'memes';
   $('picker-count').textContent = '';
   $('picker-list').hidden = kind !== 'sounds';
   $('picker-memes').hidden = kind !== 'memes';
@@ -176,9 +177,10 @@ function closePicker() {
 
 const grid = memeGrid({
   list: $('picker-memes'), body: $('picker-body'), end: $('picker-more'),
-  load: async (count, shown) => {
-    const { files, total } = await api(`/api/memes?skip=${shown}&count=${count}`);
-    return { memes: files.map(file => ({ file })), total };
+  load: async (count, _, last) => {
+    const query = new URLSearchParams({ count, only: $('picker-only').value, ...(last && { before: last }) });
+    const { memes, total } = await api(`/api/memes?${query}`);
+    return { total, memes: memes.map(m => ({ file: m.file, note: postedNote(m.posted) })) };
   },
   chosen: file => state.items.some(i => i.file === file),
   toggle: ({ file }) => {
@@ -192,6 +194,7 @@ $('choose').addEventListener('click', () => {
   openPicker('memes', 'Click the memes to put into the video (with Shift: all up to the one clicked before)');
   grid.open();
 });
+$('picker-only').addEventListener('change', grid.open);
 
 function openSounds(item = null) {
   openPicker('sounds', item ? `Choose a sound for meme ${state.items.indexOf(item) + 1}` : 'All the sounds', item);
