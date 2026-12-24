@@ -273,6 +273,116 @@ function armed(btn, text) {
   return false;
 }
 
+// ---------------------------------------------------------------- banning posts
+
+// For the apps whose server is a BanHandler (webui/ban.py). A post is banned as a base and as a text donor apart: the banned
+// ones are {base: Set of keys, donor: Set of keys}.
+const BAN_AS = { base: 'base', donor: 'text donor' };
+const bannedSets = lists => Object.fromEntries(Object.keys(BAN_AS).map(role => [role, new Set(lists[role])]));
+const sameBans = (a, b) => Object.keys(BAN_AS).every(role => a[role].size === b[role].size && [...a[role]].every(k => b[role].has(k)));
+
+const noPicture = text => `<div class="no-picture">${esc(text)}</div>`;
+
+// A post with what it's never to be used as, to tick: {key, owner_id, id, ds: dataset, src, w, h}; and what there is of used:
+// ["base", "donor 1", ...] in a meme, boxes: of its text blocks used there, texts, problem: why no memes are made of it, same:
+// how many other posts have the same text. banTicks() makes the ticks work.
+function banCard(p, banned) {
+  const el = document.createElement('article');
+  el.className = 'card';
+  el.dataset.key = p.key;
+  el.innerHTML = '<div class="card-head">' + (p.used || []).map(u => `<span class="badge" title="${u === 'base' ? 'The meme is made on this post\'s picture'
+      : 'The meme has a text of this post. The donors are numbered as the replaced text blocks, from the top'}">${esc(u)}</span>`).join('') +
+    `<a href="${postUrl(p)}" ${NEW_TAB} title="Open the post in VK">wall${esc(p.key)}</a>` +
+    (p.ds ? `<span class="ds" title="dataset">${esc(p.ds)}</span>` : '') +
+    (p.problem ? `<span class="badge none" title="No memes are made of this post anyway, by the annotator's validation settings">not usable: ${esc(p.problem)}</span>` : '') + '</div>' +
+    (p.src ? `<a href="${safeUrl(p.src)}" ${NEW_TAB} title="Open full size">${boxedImage(p.src, p.w, p.h, (p.boxes || []).map(box => ({ box, cls: 'sel' })))}</a>`
+           : noPicture(p.ds ? 'No picture: the annotator couldn\'t get it' : 'No picture: this post isn\'t in the datasets, or isn\'t annotated')) +
+    (p.texts?.length ? `<ol class="texts">${p.texts.map(t => `<li>${esc(t)}</li>`).join('')}</ol>` : '') +
+    '<div class="ban">Never use as ' + Object.entries(BAN_AS).map(([role, label]) =>
+      `<label class="ds-chip"><input type="checkbox" data-role="${role}"${banned[role].has(p.key) ? ' checked' : ''}> ${label}</label>`).join('') +
+    (p.same ? `<button type="button" class="ghost" data-act="same" title="Posts with the same text, likely the same picture. Each is banned on its own">${plural(p.same, 'more post')} with this text</button>` : '') + '</div>';
+  return el;
+}
+
+function memeCard(file) {
+  const el = document.createElement('article');
+  el.className = 'card meme';
+  el.innerHTML = `<div class="card-head"><b>The meme</b> <span>output/${esc(file)}</span></div>` +
+    `<a href="${memeUrl(file)}" ${NEW_TAB} title="Open full size"><img src="${memeUrl(file)}" alt="the meme"></a>`;
+  return el;
+}
+
+const tickBanned = (el, banned) => { for (const i of el.querySelectorAll('[data-role]')) i.checked = banned[i.dataset.role].has(i.closest('.card').dataset.key); };
+
+// Ticks of the banCard()s in el ban posts and allow them again, one after another. changed(banned, text) hears of each, failed(text)
+// of what went wrong. → a function that gives a promise: of when all of them are done.
+function banTicks(el, changed, failed) {
+  let all = Promise.resolve();
+  el.addEventListener('change', e => {
+    const input = e.target, { role } = input.dataset;
+    if (!role) return;
+    const { key } = input.closest('.card').dataset, on = input.checked;
+    input.disabled = true;
+    all = all.then(async () => {
+      try {
+        const banned = bannedSets((await api('/api/ban', { method: 'POST', body: { post: key, role, banned: on } })).banned);
+        tickBanned(el, banned);
+        changed(banned, on ? `wall${key} is never a ${BAN_AS[role]} now` : `wall${key} may be a ${BAN_AS[role]} again`);
+      } catch (err) {
+        input.checked = !on;
+        failed(`Couldn't change it: ${err.message}`);
+      }
+      input.disabled = false;
+    });
+  });
+  // Pictures that VK doesn't have any more ("error" events don't bubble, so it's caught on the way down).
+  el.addEventListener('error', e => { if (e.target.matches('img')) e.target.closest('a').outerHTML = noPicture('The picture is gone'); }, true);
+  return () => all;
+}
+
+// The lists may be changed in another app or by hand: changed(banned) hears of them each time the page is come back to.
+function watchBans(changed) {
+  window.addEventListener('focus', () => api('/api/banned').then(r => changed(bannedSets(r.banned))).catch(() => { /* the next click will tell */ }));
+}
+
+// Of these memes, those made of banned posts → a Set of files.
+const madeOfBanned = async files => new Set((await api('/api/made_of_banned', { method: 'POST', body: { files } })).memes.map(m => m.file));
+
+const BAN_BUTTON = 'title="Never use a post of this meme again: as a base, as a text donor, or both"';
+
+// A window to ban the posts that a meme is made of, {meme: its file}, or these: {posts: [see banCard()]}. → once it's closed: the
+// banned posts if any were changed, else null.
+function openBan({ meme, posts }) {
+  const el = document.createElement('div');
+  el.className = 'modal';
+  el.innerHTML = `<div class="modal-box"><div class="modal-head"><b>${meme ? 'Ban the posts of this meme' : 'Ban this post'}</b>` +
+    '<span class="ban-note muted">Loading…</span><button type="button" class="ghost end">✕ Close</button></div><div class="modal-body"><div class="cards"></div></div></div>';
+  document.body.append(el);
+  const cards = el.querySelector('.cards'), note = el.querySelector('.ban-note');
+  const say = (text, error = false) => { note.textContent = text; note.classList.toggle('error-text', error); };
+  let before = null, after = null;
+  const done = banTicks(cards, (banned, text) => { after = banned; say(text); }, text => say(text, true));
+
+  api(meme ? `/api/made_of?meme=${encodeURIComponent(meme)}` : '/api/banned').then(r => {
+    before = after = bannedSets(r.banned);
+    if (meme) cards.append(memeCard(meme));
+    cards.append(...(r.posts || posts).map(p => banCard(p, before)));
+    say('');
+  }).catch(err => say(err.message, true));
+
+  return new Promise(closed => {
+    async function close() {
+      el.remove();
+      document.removeEventListener('keydown', onKey);
+      await done();
+      closed(before && !sameBans(before, after) ? after : null);
+    }
+    const onKey = e => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
+    el.addEventListener('click', e => { if (e.target === el || e.target.closest('.modal-head button')) close(); });
+  });
+}
+
 // ---------------------------------------------------------------- status line & progress bar
 
 const statusHooks = [];   // called after every status change

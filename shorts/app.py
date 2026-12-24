@@ -16,13 +16,14 @@ import memes
 from poster import process
 from shorts import prefs, render, sounds
 from shorts.effects import EFFECTS
-from webui.server import AppHandler, serve
+from webui.ban import BanHandler
+from webui.server import serve
 
 # One at a time of each, whatever the number of tabs
 MAKING, FETCHING, RENDERING = threading.Lock(), threading.Lock(), threading.Lock()
 
 
-class Handler(AppHandler):
+class Handler(BanHandler):
     static_dir = Path(__file__).parent / "static"
 
     def get(self, path, query):

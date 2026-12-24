@@ -84,10 +84,10 @@ def make(names, base: dict | None, donors: dict | None, margin: dict | None = No
         raise ValueError(f"Number of posts must be a whole number from 1 to {MAX_POSTS}")
     margin, names = compose.check_margin(margin), bake.check_names(names)
     b, pool = _bake("Base", names, base, status), _bake("Text donors", names, donors, status)
-    not_base, not_donors, used = blacklist.numbers(b, "base"), blacklist.numbers(pool, "donor"), set()
+    used = set()
     for n in range(1, count + 1):
         status(f"Making meme {n} of {count}…")
-        meme = _make(b, pool, not_base, not_donors, used, margin)
+        meme = _make(b, pool, used, margin)
         done(n=n, file=meme["file"], image=f"/output/{urllib.parse.quote(meme['file'])}", sources=_sources(meme["recipe"]))
     return count
 
@@ -100,10 +100,12 @@ def _bake(what: str, names: list[str], options: dict | None, status) -> bake.Bak
         raise ValueError(f"{what}: {e}") from None
 
 
-def _make(b: bake.Bake, pool: bake.Bake, not_base: set[int], not_donors: set[int], used: set[int], margin: dict) -> dict:
+def _make(b: bake.Bake, pool: bake.Bake, used: set[int], margin: dict) -> dict:
     """A random meme on a base post that isn't banned, nor used in this run yet (while there are such), with text
     donors of the pool that aren't banned."""
     for attempt in range(TRIES):
+        # each time anew: posts may be banned while memes are being made
+        not_base, not_donors = blacklist.numbers(b, "base"), blacklist.numbers(pool, "donor")
         skip = not_base | used
         base, donors = b.random_meme(donors_from=pool, not_base=skip if len(skip) < len(b) else not_base, not_donors=not_donors)
         used.add(base)

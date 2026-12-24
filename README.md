@@ -41,7 +41,11 @@ link, or by a meme made of it (its address, or “Choose a meme…”), which sh
 shows at first, so one banned as a base can be found there and banned as a donor too. The same picture in another post isn't
 banned with it: if there are posts with the same text, the card has a button to see them.
 
-Or without the app:
+The combinator, the poster and the shorts have a button for it too, 🚫 at a meme: it shows the posts the meme is made of, with the
+same ticks. Memes of the banned posts are then taken off the poster's page and its queue (which waits while the window is open),
+or out of the video; the combinator takes other posts instead of those in use.
+
+Or without the apps:
 
 ```
 .venv\Scripts\python blacklist.py http://localhost:10889/output/20261220-101500--1_23.jpg     (its base; --donor, --remove)

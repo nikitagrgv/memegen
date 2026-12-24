@@ -65,7 +65,7 @@ class AppHandler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
         except ValueError:
             return self.send_error(400)
-        self._dispatch(lambda path, query: self.post(path, body))
+        self._dispatch(lambda path, query: self._post_shared(path, body) or self.post(path, body))
 
     def _dispatch(self, handler) -> None:
         # Blocks DNS-rebinding: only accept requests addressed to localhost.
@@ -105,6 +105,9 @@ class AppHandler(BaseHTTPRequestHandler):
             except ValueError:
                 return False
         return False
+
+    def _post_shared(self, path: str, body: dict) -> bool:
+        return False  # see ban.py
 
     # ---------------------------------------------------------------- responses
 

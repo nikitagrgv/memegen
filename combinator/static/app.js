@@ -17,6 +17,7 @@ const state = {
   byRef: new Map(),   // post number in the bake → post
   base: null,         // the base post's number
   keep: new Set(),    // base text blocks (block ids) kept as they are
+  result: null,       // file of the meme just made
   donors: new Map(),  // base block id → {ref, block}: the donor post and its block that replace it
 };
 
@@ -75,7 +76,7 @@ function randomDonor(taken, bi) {
 // Donors of kept blocks stay remembered, so replacing the block again brings its donor back.
 function syncDonors() {
   const blocks = replaced();
-  for (const [i, d] of state.donors) if (!state.byRef.has(d.ref) || d.ref === state.base) state.donors.delete(i);
+  for (const [i, d] of state.donors) if (state.byRef.get(d.ref)?.no_donor !== false || d.ref === state.base) state.donors.delete(i);
   const taken = new Set(blocks.filter(i => state.donors.has(i)).map(i => state.donors.get(i).ref));
   for (const i of blocks) if (!state.donors.has(i)) state.donors.set(i, randomDonor(taken, i));
 }
@@ -99,6 +100,34 @@ function randomDonors() {
   syncDonors();
   renderWork();
 }
+
+// ---------------------------------------------------------------- banning posts
+
+// The posts of the pool that are banned now aren't offered any more; if some are in use, others are taken by dice.
+function setBanned(banned) {
+  let changed = false;
+  for (const p of state.pool) {
+    const now = { no_base: banned.base.has(p.key), no_donor: banned.donor.has(p.key) };
+    changed ||= now.no_base !== p.no_base || now.no_donor !== p.no_donor;
+    Object.assign(p, now);
+  }
+  if (!changed) return;
+  const base = state.byRef.get(state.base);
+  if (!base || base.no_base || !canMake()) return randomAll();
+  syncDonors();
+  renderWork();
+}
+watchBans(setBanned);
+
+async function ban(what) {
+  const banned = await openBan(what);
+  if (banned) setBanned(banned);
+}
+$('base-ban').addEventListener('click', () => {
+  const p = state.byRef.get(state.base);
+  ban({ posts: [{ ...p, used: ['base'], boxes: replaced().map(i => p.blocks[i].box) }] });
+});
+$('result-ban').addEventListener('click', () => ban({ meme: state.result }));
 
 // ---------------------------------------------------------------- rendering
 
@@ -130,7 +159,8 @@ function renderWork() {
     el.innerHTML = postHead(p, `<span class="slot">→ ${n + 1}</span>`) + fitted(p, dBlocks, 40) +
       (text != null ? `<ol class="texts"><li class="sel">${esc(text)}</li></ol>` : '') +
       `<div class="card-head"><button type="button" data-act="random" title="Random donor">🎲</button>` +
-      `<button type="button" data-act="pick">Choose…</button></div>`;
+      `<button type="button" data-act="pick">Choose…</button>` +
+      `<button type="button" data-act="ban" class="end" title="Never use this post again: as a base, as a text donor, or both">🚫 Ban…</button></div>`;
     $('donors').append(el);
   });
   if (!slots.length) $('donors').innerHTML = '<p class="hint">Every text block of the base is kept: click one to replace it.</p>';
@@ -159,6 +189,9 @@ $('donors').addEventListener('click', e => {
     renderWork();
   } else if (act === 'pick') {
     openPicker(bi);
+  } else if (act === 'ban') {
+    const { ref, block } = state.donors.get(bi), p = state.byRef.get(ref);
+    ban({ posts: [{ ...p, used: [`donor ${replaced().indexOf(bi) + 1}`], boxes: [p.blocks[block].box] }] });
   } else {
     const box = e.target.closest('.box.pick');
     if (box) { state.donors.get(bi).block = Number(box.dataset.i); renderWork(); }
@@ -256,6 +289,8 @@ async function createMeme() {
     } });
     $('result').innerHTML = `<a href="${esc(r.url)}" ${NEW_TAB} title="Open full size"><img src="${esc(r.url)}" alt="the meme"></a>`;
     $('result-info').textContent = `saved to output/${r.file}`;
+    state.result = r.file;
+    $('result-ban').hidden = false;
     showStatus(`Created output/${r.file}`, { fade: true });
   } catch (err) {
     showStatus(`Couldn't create: ${err.message}`, { error: true });
@@ -354,6 +389,7 @@ async function usePool(key, { adopt = false } = {}) {
     $('status').hidden = true;
     $('empty').hidden = true;
     $('result').innerHTML = $('result-info').textContent = '';
+    $('result-ban').hidden = true;
     renderBakes();
     renderBakeState();
     randomAll();

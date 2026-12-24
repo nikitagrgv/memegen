@@ -16,19 +16,18 @@ from pathlib import Path
 import blacklist
 import memes
 from blacklister import posts
-from webui.server import AppHandler, image_src, serve
+from webui.ban import BanHandler, banned, check_files
+from webui.server import image_src, serve
 
 SHOW = ("banned", *blacklist.FILES, "all")
 _MEME = re.compile(r"(\d{8}-\d{6}-[\w.~-]+)\.(?:jpg|json)\b")  # a meme's file, maybe in an address
 
 
-class Handler(AppHandler):
+class Handler(BanHandler):
     static_dir = Path(__file__).parent / "static"
 
     def get(self, path, query):
         try:
-            if path == "/api/banned":
-                return self.send_json(200, {"banned": banned()})
             if path == "/api/posts":  # ?q=, &show=, &skip=, &count=
                 return self.send_json(200, find(query.get("q", ""), query.get("show", "banned"),
                                                 int(query.get("skip", 0)), int(query.get("count", 48))))
@@ -40,7 +39,7 @@ class Handler(AppHandler):
                 files, skip = memes.saved(), max(0, int(query.get("skip", 0)))
                 return self.send_json(200, {"files": files[skip:skip + max(0, int(query.get("count", 60)))], "total": len(files)})
             if path == "/api/made":
-                return self.send_json(200, {"memes": made_of_banned()})
+                return self.send_json(200, {"memes": memes.made_of_banned()})
         except ValueError as e:
             return self.send_json(400, {"error": str(e)})
         if path.startswith("/output/"):
@@ -49,11 +48,6 @@ class Handler(AppHandler):
         return False
 
     def post(self, path, body):
-        if path == "/api/ban":  # {"post", "role": "base" or "donor", "banned": whether it's to be}
-            try:
-                return self.send_json(200, ban(body))
-            except ValueError as e:
-                return self.send_json(400, {"error": str(e)})
         if path == "/api/delete_made":  # {"files": those of /api/made to delete}
             try:
                 return self.send_json(200, delete_made(body.get("files")))
@@ -62,41 +56,12 @@ class Handler(AppHandler):
         return False
 
 
-def banned() -> dict[str, list[str]]:
-    """The keys of the banned posts, by what they're banned as."""
-    return {role: blacklist.load(role) for role in blacklist.FILES}
-
-
-def ban(req: dict) -> dict:
-    """→ {"banned": see banned()}"""
-    post, role, on = req.get("post"), req.get("role"), req.get("banned")
-    if not isinstance(post, str) or not isinstance(role, str) or not isinstance(on, bool):
-        raise ValueError("Say which post, its role, and whether it's banned")
-    key, changed = (blacklist.add if on else blacklist.remove)(post, role)
-    if changed:
-        print(f"{'Banned' if on else 'Allowed again'} as a {role}: https://vk.com/wall{key}")
-    return {"banned": banned()}
-
-
-def made_of_banned() -> list[dict]:
-    """The memes in output/ made of posts that are banned as what they were used as, the newest first:
-    [{"file", "banned": as what, e.g. ["base", "donor 2"]}]. One whose recipe is gone still has its base in its name."""
-    lists, out = {role: set(keys) for role, keys in banned().items()}, []
-    for file in memes.saved() if any(lists.values()) else ():
-        used = memes.made_of(file) or {_key(file): ["base"]}
-        bad = [u for key, uses in used.items() for u in uses if key in lists[u.split()[0]]]
-        if bad:
-            out.append({"file": file, "banned": bad})
-    return out
-
-
 def delete_made(files) -> dict:
-    """Delete these memes of made_of_banned(); any others are left alone, as a post may have been allowed again meanwhile.
-    → {"deleted": how many, "failed": how many couldn't be, "memes": those of made_of_banned() left}"""
-    if not isinstance(files, list) or not all(isinstance(f, str) for f in files):
-        raise ValueError("Say which memes to delete")
+    """Delete these memes, if they're made of banned posts (memes.made_of_banned()); any others are left alone, as a post may
+    have been allowed again meanwhile.
+    → {"deleted": how many, "failed": how many couldn't be, "memes": all those there are still}"""
     deleted = failed = 0
-    for file in {m["file"] for m in made_of_banned()} & set(files):
+    for file in [m["file"] for m in memes.made_of_banned(check_files(files))]:
         try:
             memes.delete(file)
             deleted += 1
@@ -104,7 +69,7 @@ def delete_made(files) -> dict:
             print(f"Couldn't delete output/{file}: {e}")
             failed += 1
     print(f"Deleted {deleted} memes made of banned posts")
-    return {"deleted": deleted, "failed": failed, "memes": made_of_banned()}
+    return {"deleted": deleted, "failed": failed, "memes": memes.made_of_banned()}
 
 
 def find(q: str, show: str = "banned", skip: int = 0, count: int = 48) -> dict:

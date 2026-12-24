@@ -83,17 +83,45 @@ def saved() -> list[str]:
     return sorted((p.name for p in OUTPUT.glob("*.jpg") if re.fullmatch(r"\d{8}-\d{6}-[\w.~-]+\.jpg", p.name)), reverse=True)
 
 
+def recipe(file: str) -> dict | None:
+    """What a meme is made of, as create() saved it; None if that's gone or broken."""
+    try:
+        r = json.loads((OUTPUT / file).with_suffix(".json").read_text("utf-8"))
+        return r if all(isinstance(p["key"], str) for p in [r["base"], *r["donors"]]) else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def made_of(file: str) -> dict[str, list[str]] | None:
     """The posts a meme is made of, by its recipe: key → what it was used as, "base", "donor 1", …; the donors are in the
     order of the text blocks they replaced. None if the recipe is gone."""
-    try:
-        recipe = json.loads((OUTPUT / file).with_suffix(".json").read_text("utf-8"))
-        used = {recipe["base"]["key"]: ["base"]}
-        for n, d in enumerate(recipe["donors"], 1):
-            used.setdefault(d["key"], []).append(f"donor {n}")
-        return used
-    except (OSError, ValueError, KeyError, TypeError):
+    r = recipe(file)
+    if not r:
         return None
+    used = {r["base"]["key"]: ["base"]}
+    for n, d in enumerate(r["donors"], 1):
+        used.setdefault(d["key"], []).append(f"donor {n}")
+    return used
+
+
+def made_of_banned(files: list[str] | None = None) -> list[dict]:
+    """The memes in output/ made of posts that are blacklisted as what they were used as, the newest first; files: look only
+    at these. → [{"file", "banned": as what, e.g. ["base", "donor 2"]}]. One whose recipe is gone still has its base in its name."""
+    lists, out = {role: set(blacklist.load(role)) for role in blacklist.FILES}, []
+    only = None if files is None else set(files)
+    for file in saved() if any(lists.values()) else ():
+        if only is not None and file not in only:
+            continue
+        used = made_of(file)
+        if used is None:
+            try:
+                used = {blacklist.post_key(file): ["base"]}
+            except ValueError:  # named by hand
+                continue
+        bad = [u for key, uses in used.items() for u in uses if key in lists[u.split()[0]]]
+        if bad:
+            out.append({"file": file, "banned": bad})
+    return out
 
 
 def delete(file: str) -> None:

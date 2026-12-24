@@ -34,7 +34,8 @@ import memes
 import vk_client
 import vk_post
 from poster import prefs, process
-from webui.server import AppHandler, Server
+from webui.ban import BanHandler
+from webui.server import Server
 
 CERT_FILE = vk_post.SECRET / "localhost.pem"
 APP_ID = 54895478
@@ -57,7 +58,7 @@ class PosterServer(Server):
                   f"blank there, open https://localhost:{HTTPS_PORT}/ and accept the certificate.", flush=True)
 
 
-class Handler(AppHandler):
+class Handler(BanHandler):
     static_dir = Path(__file__).parent / "static"
 
     def end_headers(self):

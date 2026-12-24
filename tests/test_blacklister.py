@@ -15,6 +15,7 @@ import datasets
 import memes
 from blacklister import app, posts
 from tests.test_bake import Base, caption, entry, post
+from webui import ban
 from webui.server import Server
 
 class World(Base):
@@ -56,11 +57,11 @@ class Finding(World):
         self.assertEqual(self.found(show="base"), ["-1_1", "-1_3"])
         self.assertEqual(self.found("ежик", "base"), ["-1_3"])
         self.assertEqual(self.found("ежик", "donor"), [])
-        self.assertEqual(app.ban({"post": "-1_3", "role": "donor", "banned": True}),
+        self.assertEqual(ban.ban({"post": "-1_3", "role": "donor", "banned": True}),
                          {"banned": {"base": ["-1_3", "-1_1"], "donor": ["-2_1", "-1_3"]}})
         self.assertEqual(self.found("ежик", "donor"), ["-1_3"])
         self.assertEqual(self.found(), ["-1_1", "-1_3", "-2_1"], "one that's on both lists is shown once")
-        app.ban({"post": "-1_3", "role": "base", "banned": False})
+        ban.ban({"post": "-1_3", "role": "base", "banned": False})
         self.assertEqual((blacklist.load("base"), blacklist.load("donor")), (["-1_1"], ["-2_1", "-1_3"]))
 
     def test_all_the_banned_are_given_at_once(self):
@@ -107,13 +108,13 @@ class Finding(World):
     def test_memes_made_of_banned_posts(self):
         both, base, donor, fine = (self.meme(*keys, end=f"~{n}") for n, keys in enumerate(
             [("-1_1", "-1_3", "-1_1"), ("-1_1", "-1_2"), ("-1_2", "-2_1", "-1_3"), ("-1_2", "-1_1")], 2))
-        self.assertEqual(app.made_of_banned(), [])
+        self.assertEqual(memes.made_of_banned(), [])
         blacklist.add("-1_1", "base")
         blacklist.add("-1_3", "donor")
-        self.assertEqual({m["file"]: m["banned"] for m in app.made_of_banned()},
+        self.assertEqual({m["file"]: m["banned"] for m in memes.made_of_banned()},
                          {both: ["base", "donor 1"], base: ["base"], donor: ["donor 2"]}, "-1_1 is fine as a donor")
         (memes.OUTPUT / base).with_suffix(".json").unlink()
-        self.assertIn({"file": base, "banned": ["base"]}, app.made_of_banned(), "known by the name")
+        self.assertIn({"file": base, "banned": ["base"]}, memes.made_of_banned(), "known by the name")
 
         r = app.delete_made([both, fine, "../data/base_blacklist.txt"])
         self.assertEqual((r["deleted"], r["failed"], {m["file"] for m in r["memes"]}), (1, 0, {base, donor}))

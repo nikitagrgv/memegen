@@ -17,10 +17,11 @@ import bake
 import blacklist
 import compose
 import memes
-from webui.server import AppHandler, image_src, serve
+from webui.ban import BanHandler
+from webui.server import image_src, serve
 
 
-class Handler(AppHandler):
+class Handler(BanHandler):
     static_dir = Path(__file__).parent / "static"
 
     def get(self, path, query):

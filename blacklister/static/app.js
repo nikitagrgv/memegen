@@ -3,11 +3,10 @@
 // each can be banned or allowed again, as a base and as a text donor apart.
 
 const PAGE = 48;
-const ROLES = { base: 'base', donor: 'text donor' };
 const SHOWN = { banned: 'banned', base: 'banned as base', donor: 'banned as donor', all: 'all posts' };
 
 const state = {
-  banned: { base: new Set(), donor: new Set() },   // keys of the banned posts, by what they're banned as
+  banned: bannedSets({}),   // keys of the banned posts, by what they're banned as
   sameAs: null,   // key of the post whose text the shown ones have; null: they're what the form says
   posts: [],      // shown: {key, owner_id, id, ds, src, w, h, texts, problem, same, used}
   total: 0,       // how many there are
@@ -19,76 +18,26 @@ const state = {
 
 // ---------------------------------------------------------------- the lists
 
-function setBanned(lists) {
-  for (const role in ROLES) state.banned[role] = new Set(lists[role]);
+function setBanned(banned) {
+  state.banned = banned;
   const count = { base: state.banned.base.size, donor: state.banned.donor.size, banned: new Set([...state.banned.base, ...state.banned.donor]).size };
   for (const o of $('show').options) o.textContent = SHOWN[o.value] + (o.value in count ? ` (${fmtInt(count[o.value])})` : '');
-  for (const i of $('cards').querySelectorAll('[data-role]')) i.checked = state.banned[i.dataset.role].has(i.closest('.card').dataset.key);
+  tickBanned($('cards'), banned);
 }
 
 // A post that's allowed again stays on the page until the next search, so a wrong click can be taken back.
-$('cards').addEventListener('change', async e => {
-  const { role } = e.target.dataset, card = e.target.closest('.card');
-  if (!role) return;
-  const { key } = card.dataset, banned = e.target.checked;
-  e.target.disabled = true;
-  try {
-    setBanned((await api('/api/ban', { method: 'POST', body: { post: key, role, banned } })).banned);
-    showStatus(banned ? `wall${key} is never a ${ROLES[role]} now` : `wall${key} may be a ${ROLES[role]} again`, { fade: true });
-    loadMade();
-  } catch (err) {
-    e.target.checked = !banned;
-    showStatus(`Couldn't change it: ${err.message}`, { error: true });
-  }
-  e.target.disabled = false;
+banTicks($('cards'), (banned, text) => {
+  setBanned(banned);
+  showStatus(text, { fade: true });
+  loadMade();
+}, text => showStatus(text, { error: true }));
+
+watchBans(banned => {
+  if (sameBans(banned, state.banned)) return;
+  setBanned(banned);
+  loadMade();
+  if (!state.sameAs && $('show').value !== 'all') search();
 });
-
-// The lists may have been changed meanwhile: in another tab, by blacklist.py or by hand.
-window.addEventListener('focus', async () => {
-  try {
-    const { banned } = await api('/api/banned');
-    const changed = Object.keys(ROLES).some(r => banned[r].length !== state.banned[r].size || banned[r].some(k => !state.banned[r].has(k)));
-    if (!changed) return;
-    setBanned(banned);
-    loadMade();
-    if (!state.sameAs && $('show').value !== 'all') search();
-  } catch { /* the next click will tell */ }
-});
-
-// ---------------------------------------------------------------- cards
-
-const noPicture = text => `<div class="no-picture">${esc(text)}</div>`;
-
-function card(p) {
-  const el = document.createElement('article');
-  el.className = 'card';
-  el.dataset.key = p.key;
-  el.innerHTML = '<div class="card-head">' + (p.used || []).map(u => `<span class="badge" title="${u === 'base' ? 'The meme is made on this post\'s picture'
-      : 'The meme has a text of this post. The donors are numbered as the replaced text blocks, from the top'}">${esc(u)}</span>`).join('') +
-    `<a href="${postUrl(p)}" ${NEW_TAB} title="Open the post in VK">wall${esc(p.key)}</a>` +
-    (p.ds ? `<span class="ds" title="dataset">${esc(p.ds)}</span>` : '') +
-    (p.problem ? `<span class="badge none" title="No memes are made of this post anyway, by the annotator's validation settings">not usable: ${esc(p.problem)}</span>` : '') + '</div>' +
-    (p.src ? `<a href="${safeUrl(p.src)}" ${NEW_TAB} title="Open full size">${boxedImage(p.src, p.w, p.h, [])}</a>`
-           : noPicture(p.ds ? 'No picture: the annotator couldn\'t get it' : 'No picture: this post isn\'t in the datasets, or isn\'t annotated')) +
-    (p.texts.length ? `<ol class="texts">${p.texts.map(t => `<li>${esc(t)}</li>`).join('')}</ol>` : '') +
-    '<div class="ban">Never use as ' + Object.entries(ROLES).map(([role, label]) =>
-      `<label class="ds-chip"><input type="checkbox" data-role="${role}"${state.banned[role].has(p.key) ? ' checked' : ''}> ${label}</label>`).join('') +
-    (p.same ? `<button type="button" class="ghost" data-act="same" title="Posts with the same text, likely the same picture. Each is banned on its own">${plural(p.same, 'more post')} with this text</button>` : '') + '</div>';
-  return el;
-}
-
-function memeCard(m) {
-  const el = document.createElement('article');
-  el.className = 'card meme';
-  el.innerHTML = `<div class="card-head"><b>The meme</b> <span>output/${esc(m.file)}</span></div>` +
-    `<a href="${memeUrl(m.file)}" ${NEW_TAB} title="Open full size"><img src="${memeUrl(m.file)}" alt="the meme"></a>`;
-  return el;
-}
-
-// Pictures that VK doesn't have any more ("error" events don't bubble, so it's caught on the way down).
-$('cards').addEventListener('error', e => {
-  if (e.target.matches('img')) e.target.closest('a').outerHTML = noPicture('The picture is gone');
-}, true);
 
 $('cards').addEventListener('click', e => {
   if (e.target.closest('button')?.dataset.act !== 'same') return;
@@ -120,12 +69,12 @@ async function load() {
     if (first) {
       $('cards').innerHTML = '';
       scrollTo(0, 0);
-      if (r.meme) $('cards').append(memeCard(r.meme));
+      if (r.meme) $('cards').append(memeCard(r.meme.file));
     }
-    setBanned(r.banned);
+    setBanned(bannedSets(r.banned));
     state.posts.push(...r.posts);
     state.total = r.total;
-    $('cards').append(...r.posts.map(card));
+    $('cards').append(...r.posts.map(p => banCard(p, state.banned)));
     if (first || $('bar').classList.contains('busy')) $('status').hidden = true;
     renderAround(r);
     return true;

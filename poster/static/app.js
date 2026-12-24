@@ -16,6 +16,7 @@ const state = {
   nextStart: null,      // of the next post, as it is after the last one (a time or null)
   gaps: null,           // times of the posts missing from the group's schedule; null: not known
   lastPost: 0,          // when the last post was made
+  banning: false,       // posts are being chosen to ban: nothing is posted meanwhile
   posted: 0, last: null,   // how many posts this page made; the last one: {url, publish_at}
   appId: 0, groupId: 0,
 };
@@ -157,7 +158,7 @@ function saveSettings() {
 // ---------------------------------------------------------------- the form
 
 const queuedAs = card => queue.find(q => q.file === card.dataset.file);
-const unposted = () => [...document.querySelectorAll('.card:not(.posted)')].filter(c => !queuedAs(c));
+const unposted = () => [...document.querySelectorAll('#cards .card:not(.posted)')].filter(c => !queuedAs(c));
 
 function renderForm() {
   const making = !!state.aborter, atOnce = $('now').checked, n = Number($('count').value) || 0, shown = unposted().length;
@@ -172,11 +173,11 @@ function renderForm() {
   $('run').hidden = $('dry').hidden = $('choose').hidden = $('post-shown').hidden = making;
   if (!shown) $('post-shown').hidden = true;
   $('stop').hidden = !making;
-  for (const card of document.querySelectorAll('.card:not(.posted)')) {
+  for (const card of document.querySelectorAll('#cards .card:not(.posted)')) {
     const q = queuedAs(card);
     card.classList.toggle('queued', !!q);
     card.querySelector('.when').textContent = !q ? 'not posted' : q.posting ? 'posting…' : q.error ? 'couldn\'t be posted' : 'in the queue';
-    for (const b of card.querySelectorAll('button')) b.disabled = !!q || (!canPost && b.dataset.act !== 'remove');
+    for (const b of card.querySelectorAll('.acts button')) b.disabled = !!q || (!canPost && b.dataset.act !== 'remove');
   }
   $('plan').textContent = making ? '' : !state.selected.length ? 'Tick the datasets' : atOnce || !n || !(period() > 0) ? '' : planText(shown || n);
   renderStart();
@@ -205,7 +206,8 @@ function addCard(p) {
     `<div class="card-head acts"><button type="button" data-act="now" title="Publish this meme right now (after those in the queue)">Post</button>` +
     `<button type="button" data-act="postpone" title="Postpone this meme to the Start time, which then moves on by the period; with “fill gaps”, to the first gap if there is one">Postpone</button>` +
     `<button type="button" data-act="remove" class="ghost end" title="Don't post this one: take it off the list">✕</button></div>` +
-    `<ul class="sources">${p.sources.map((s, i) => `<li><a href="${safeUrl(s)}" ${NEW_TAB}>${i ? 'donor' : 'base'}</a></li>`).join('')}</ul>`;
+    `<div class="card-head"><ul class="sources">${p.sources.map((s, i) => `<li><a href="${safeUrl(s)}" ${NEW_TAB}>${i ? 'donor' : 'base'}</a></li>`).join('')}</ul>` +
+    `<button type="button" data-act="ban" class="ghost end" ${BAN_BUTTON}>🚫 Ban…</button></div>`;
   $('cards').append(el);
 }
 
@@ -224,13 +226,37 @@ $('cards').addEventListener('click', e => {
   const card = e.target.closest('.card'), act = e.target.closest('button')?.dataset.act;
   if (!act) return;
   if (act === 'remove') { card.remove(); renderForm(); }
+  else if (act === 'ban') ban(card.dataset.file);
   else if ($('form').reportValidity()) enqueue([card.dataset.file], planOf(act === 'now'));
 });
+
+// ---------------------------------------------------------------- banning the posts of a meme
+
+// The queue waits while the window is open: what's in it may be made of the posts being banned. Such memes aren't posted then,
+// but they stay in output/.
+async function ban(file) {
+  state.banning = true;
+  try {
+    if (!await openBan({ meme: file })) return;
+    const files = [...document.querySelectorAll('#cards .card:not(.posted)')].map(c => c.dataset.file).concat(queue.map(q => q.file));
+    const bad = await madeOfBanned(files);
+    for (const q of queue.filter(q => bad.has(q.file) && !q.posting)) dequeue(q);
+    const off = [...bad].filter(f => !inQueue(f) && !cardOf(f)?.matches('.posted'));
+    for (const f of off) cardOf(f)?.remove();
+    if (off.length) showStatus(`Took ${plural(off.length, 'meme')} of banned posts off the page. In output/ they stay`);
+  } catch (err) {
+    showStatus(`Couldn't look for memes of banned posts: ${err.message}`, { error: true });
+  } finally {
+    state.banning = false;
+    renderQueue();
+    postQueue();
+  }
+}
 
 // ---------------------------------------------------------------- memes made before
 
 // Those chosen are shown as the new ones are, to be posted the same way.
-const cardOf = file => document.querySelector(`.card[data-file="${CSS.escape(file)}"]`);
+const cardOf = file => document.querySelector(`#cards .card[data-file="${CSS.escape(file)}"]`);
 const inQueue = file => queue.some(q => q.file === file);
 
 const grid = memeGrid({
@@ -245,11 +271,11 @@ const grid = memeGrid({
     const card = cardOf(file);
     if (inQueue(file) || card?.matches('.posted')) return;   // too late to take it off here
     if (card) card.remove();
-    else addCard({ n: Math.max(0, ...[...document.querySelectorAll('.card b')].map(b => Number(b.textContent))) + 1, file, image: memeUrl(file), sources, note });
+    else addCard({ n: Math.max(0, ...[...document.querySelectorAll('#cards .card b')].map(b => Number(b.textContent))) + 1, file, image: memeUrl(file), sources, note });
   },
   changed: total => {
     $('picker-count').textContent = `${plural(total, 'meme')}, ${fmtInt(unposted().length)} chosen`;
-    $('empty').hidden = !!document.querySelector('.card');
+    $('empty').hidden = !!document.querySelector('#cards .card');
     renderForm();
   },
 });
@@ -296,6 +322,10 @@ async function postQueue() {
   if (working) return;
   working = true;
   while (queue.length && !queue[0].error) {
+    if (state.banning) {
+      await new Promise(done => { wake = done; });
+      continue;
+    }
     const q = queue[0], wait = state.lastPost + q.delay - now();
     if (wait > 0) {
       await new Promise(done => { wake = done; setTimeout(done, wait * 1000); });

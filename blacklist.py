@@ -6,14 +6,15 @@ and fine for the other: a post banned as a base still gives away its text, until
     python blacklist.py --donor POST [POST ...]     → bans these as a donor
     python blacklist.py --remove [--donor] POST …   → allows these again
 
-The blacklister app (python -m blacklister) does the same, and finds the posts by their text or by a meme.
+The blacklister app (python -m blacklister) does the same, and finds the posts by their text or by a meme. The apps that
+make memes can ban the posts of a meme too (webui/ban.py).
 
 A POST is a link to it in VK, its key (<owner_id>_<id>), or a meme whose base it is: the meme's file in output/ or
 its address in an app, e.g. http://localhost:10889/output/20261220-101500--1_23.jpg
 
 They are kept in data/base_blacklist.txt and data/donor_blacklist.txt, a post per line, written in any of these ways;
-what's after a # is a comment. The files may be edited by hand. They are read anew for every run of the poster and every
-meme of the combinator, so the apps needn't be restarted.
+what's after a # is a comment. The files may be edited by hand. They are read anew for every meme, so the apps needn't be
+restarted.
 
 It's the post that is banned, not the picture: the same picture in another post needs a line of its own.
 """

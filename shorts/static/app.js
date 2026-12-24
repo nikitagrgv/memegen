@@ -76,6 +76,7 @@ function renderItems() {
       `<div class="card-head"><b>${i + 1}</b>` +
       `<span class="end"><button type="button" class="ghost" data-act="left" title="Earlier"${i ? '' : ' disabled'}>←</button> ` +
       `<button type="button" class="ghost" data-act="right" title="Later"${i < state.items.length - 1 ? '' : ' disabled'}>→</button> ` +
+      `<button type="button" class="ghost" data-act="ban" ${BAN_BUTTON}>🚫</button> ` +
       `<button type="button" class="ghost" data-act="remove" title="Take it out of the video">✕</button></span></div>` +
       `<a href="${memeUrl(item.file)}" ${NEW_TAB} title="Open full size"><img src="${memeUrl(item.file)}" alt="the meme"></a>` +
       `<div class="line"><button type="button" data-act="play" title="Listen"${s ? ` data-sound="${esc(s.id)}"` : ' disabled'}>${s && s.id === playing ? '■' : '▶'}</button>` +
@@ -98,6 +99,7 @@ $('cards').addEventListener('click', e => {
   if (!act || !item) return;
   if (act === 'play') return play(item.sound);
   if (act === 'sound') return openSounds(item);
+  if (act === 'ban') return ban(item.file);
   if (act === 'left' || act === 'right') {
     const j = act === 'left' ? i - 1 : i + 1;
     [state.items[i], state.items[j]] = [state.items[j], state.items[i]];
@@ -112,6 +114,19 @@ $('cards').addEventListener('change', e => {
   state.items[e.target.closest('.card').dataset.i].effect = e.target.value;
   renderItems();
 });
+
+// Ban posts of this meme; the memes made of banned ones aren't for the video then, but they stay in output/.
+async function ban(file) {
+  try {
+    if (!await openBan({ meme: file })) return;
+    const bad = await madeOfBanned(state.items.map(i => i.file)), had = state.items.length;
+    state.items = state.items.filter(i => !bad.has(i.file));
+    renderItems();
+    if (state.items.length < had) showStatus(`Took ${plural(had - state.items.length, 'meme')} of banned posts out of the video. In output/ they stay`);
+  } catch (err) {
+    showStatus(`Couldn't look for memes of banned posts: ${err.message}`, { error: true });
+  }
+}
 
 // ---------------------------------------------------------------- listening
 

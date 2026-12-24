@@ -151,6 +151,15 @@ main { max-width: var(--page); margin: 0 auto; padding: 16px; }
 .pick:hover a, .pick a:focus-visible { opacity: 1; text-decoration: none; }
 .pick-note { position: absolute; left: 6px; bottom: 6px; border-radius: 6px; padding: 0 7px; background: var(--card); color: var(--ok); font-size: 12px; }
 
+/* banning posts, see banCard() and openBan() */
+.card-head .ds { max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card.meme { border-color: var(--accent); }
+.card.meme img { display: block; max-width: 100%; margin: 0 auto; border-radius: 8px; }
+.no-picture { display: grid; place-items: center; min-height: 120px; padding: 12px; border-radius: 8px; background: var(--bg); color: var(--muted); font-size: 13px; text-align: center; }
+.ban { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; color: var(--muted); }
+.ban .ds-chip:has(input:checked) { border-color: var(--err); background: color-mix(in srgb, var(--err) 15%, transparent); color: var(--err); font-weight: 600; }
+.ban .ds-chip input { margin: 0; accent-color: var(--err); }
+
 /* the list of a post's text blocks under its image */
 .texts { margin: 0; padding: 0; list-style: none; font-size: 13px; display: flex; flex-direction: column; gap: 3px; }
 .texts li { white-space: pre-wrap; overflow-wrap: anywhere; padding-left: 8px; border-left: 3px solid var(--box-text); }
